@@ -1,0 +1,884 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  Check,
+  Crop,
+  Download,
+  FlipHorizontal2,
+  Maximize2,
+  Plus,
+  RotateCw,
+  ScanLine,
+  SlidersHorizontal,
+} from 'lucide-react';
+import type {
+  AspectRatioMode,
+  CleanedDocument,
+  Corners,
+  FilterAdjustments,
+  FilterPreset,
+  IntakeItem,
+  Point,
+} from '../types';
+import {
+  DEFAULT_ADJUSTMENTS,
+  FULL_CORNERS,
+  applyDocumentClean,
+  buildEdgeMap,
+  detectDocumentCorners,
+  loadWorkingCanvas,
+  snapPointToEdge,
+  warpPerspectiveCanvas,
+  warpPerspectiveFromBlob,
+  type EdgeMapData,
+} from '../utils/imageEngine';
+
+interface CropCleanWorkspaceProps {
+  activeItem: IntakeItem | null;
+  onAddToSheet: (doc: CleanedDocument, slotHint?: 'front' | 'back' | 'append') => void;
+  onOpenFolder: () => void;
+  onLoadSample: () => void;
+}
+
+type StageMode = 'crop' | 'clean';
+
+const CORNER_LABELS = ['TL', 'TR', 'BR', 'BL'] as const;
+
+export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
+  activeItem,
+  onAddToSheet,
+  onOpenFolder,
+  onLoadSample,
+}) => {
+  const [stage, setStage] = useState<StageMode>('crop');
+  const [rotation, setRotation] = useState(0);
+  const [straightenDeg, setStraightenDeg] = useState(0);
+  const [flipHorizontal, setFlipHorizontal] = useState(false);
+  const [aspectMode, setAspectMode] = useState<AspectRatioMode>('auto');
+  const [edgeSnap, setEdgeSnap] = useState(true);
+  const [corners, setCorners] = useState<Corners>(FULL_CORNERS);
+  const [origDims, setOrigDims] = useState({ width: 0, height: 0 });
+  const [isLoading, setIsLoading] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  const [preset, setPreset] = useState<FilterPreset>('auto');
+  const [adjustments, setAdjustments] = useState<FilterAdjustments>(DEFAULT_ADJUSTMENTS);
+  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
+  const [draggingEdge, setDraggingEdge] = useState<{
+    edgeIdx: number;
+    startPt: Point;
+    startCorners: Corners;
+  } | null>(null);
+  const [showOriginalClean, setShowOriginalClean] = useState(false);
+
+  const workingCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const warpedPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const edgeMapRef = useRef<EdgeMapData | null>(null);
+
+  const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cleanCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const [displaySize, setDisplaySize] = useState({ width: 0, height: 0 });
+
+  const drawCropCanvas = useCallback(() => {
+    const src = workingCanvasRef.current;
+    const dst = cropCanvasRef.current;
+    if (!src || !dst) return;
+    dst.width = src.width;
+    dst.height = src.height;
+    const ctx = dst.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(src, 0, 0);
+    setDisplaySize({ width: dst.clientWidth || src.width, height: dst.clientHeight || src.height });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeItem) {
+      workingCanvasRef.current = null;
+      warpedPreviewCanvasRef.current = null;
+      edgeMapRef.current = null;
+      return;
+    }
+
+    setIsLoading(true);
+    setStage('crop');
+    setShowOriginalClean(false);
+
+    loadWorkingCanvas(activeItem.file, rotation, 1100, straightenDeg, flipHorizontal)
+      .then(({ canvas, origWidth, origHeight }) => {
+        if (cancelled) {
+          canvas.width = 0;
+          canvas.height = 0;
+          return;
+        }
+        if (workingCanvasRef.current) {
+          workingCanvasRef.current.width = 0;
+          workingCanvasRef.current.height = 0;
+        }
+        workingCanvasRef.current = canvas;
+        const edgeMap = buildEdgeMap(canvas);
+        edgeMapRef.current = edgeMap;
+        setOrigDims({ width: origWidth, height: origHeight });
+        const detected = detectDocumentCorners(canvas, edgeMap);
+        setCorners(detected);
+        requestAnimationFrame(() => drawCropCanvas());
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeItem, rotation, straightenDeg, flipHorizontal, drawCropCanvas]);
+
+  useEffect(() => {
+    setRotation(0);
+    setStraightenDeg(0);
+    setFlipHorizontal(false);
+    setAspectMode('auto');
+    setPreset('auto');
+    setAdjustments(DEFAULT_ADJUSTMENTS);
+  }, [activeItem?.id]);
+
+  useEffect(() => {
+    const updateSize = () => {
+      const el = cropCanvasRef.current;
+      if (el) {
+        setDisplaySize({ width: el.clientWidth, height: el.clientHeight });
+      }
+    };
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  const renderCleanPreview = useCallback(() => {
+    const warped = warpedPreviewCanvasRef.current;
+    const outCanvas = cleanCanvasRef.current;
+    if (!warped || !outCanvas) return;
+
+    const result = showOriginalClean
+      ? warped
+      : applyDocumentClean(warped, preset, adjustments);
+
+    outCanvas.width = result.width;
+    outCanvas.height = result.height;
+    const ctx = outCanvas.getContext('2d');
+    ctx?.drawImage(result, 0, 0);
+
+    if (result !== warped) {
+      result.width = 0;
+      result.height = 0;
+    }
+  }, [preset, adjustments, showOriginalClean]);
+
+  useEffect(() => {
+    if (stage === 'clean') {
+      renderCleanPreview();
+    }
+  }, [stage, renderCleanPreview]);
+
+  useEffect(() => {
+    if (draggingIndex === null || !workingCanvasRef.current || !loupeCanvasRef.current) return;
+    const src = workingCanvasRef.current;
+    const loupe = loupeCanvasRef.current;
+    const ctx = loupe.getContext('2d');
+    if (!ctx) return;
+
+    const pt = corners[draggingIndex];
+    const sx = pt.x * src.width;
+    const sy = pt.y * src.height;
+    const sampleRadius = 48;
+
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(0, 0, loupe.width, loupe.height);
+    ctx.drawImage(
+      src,
+      sx - sampleRadius,
+      sy - sampleRadius,
+      sampleRadius * 2,
+      sampleRadius * 2,
+      0,
+      0,
+      loupe.width,
+      loupe.height
+    );
+
+    ctx.strokeStyle = '#1D4ED8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(loupe.width / 2, 0);
+    ctx.lineTo(loupe.width / 2, loupe.height);
+    ctx.moveTo(0, loupe.height / 2);
+    ctx.lineTo(loupe.width, loupe.height / 2);
+    ctx.stroke();
+  }, [draggingIndex, corners]);
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if ((draggingIndex === null && draggingEdge === null) || !cropCanvasRef.current) return;
+      const rect = cropCanvasRef.current.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const nx = Math.max(0.005, Math.min(0.995, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0.005, Math.min(0.995, (e.clientY - rect.top) / rect.height));
+
+      if (draggingIndex !== null) {
+        const nextPt =
+          edgeSnap && edgeMapRef.current
+            ? snapPointToEdge(edgeMapRef.current, { x: nx, y: ny })
+            : { x: nx, y: ny };
+
+        setCorners((prev) => {
+          const next: Corners = [...prev] as Corners;
+          next[draggingIndex] = nextPt;
+          return next;
+        });
+        return;
+      }
+
+      if (draggingEdge !== null) {
+        const dx = nx - draggingEdge.startPt.x;
+        const dy = ny - draggingEdge.startPt.y;
+        const idxA = draggingEdge.edgeIdx;
+        const idxB = (draggingEdge.edgeIdx + 1) % 4;
+        const clamp = (v: number) => Math.max(0.005, Math.min(0.995, v));
+
+        const next: Corners = [...draggingEdge.startCorners] as Corners;
+        next[idxA] = {
+          x: clamp(draggingEdge.startCorners[idxA].x + dx),
+          y: clamp(draggingEdge.startCorners[idxA].y + dy),
+        };
+        next[idxB] = {
+          x: clamp(draggingEdge.startCorners[idxB].x + dx),
+          y: clamp(draggingEdge.startCorners[idxB].y + dy),
+        };
+        setCorners(next);
+      }
+    },
+    [draggingIndex, draggingEdge, edgeSnap]
+  );
+
+  const handleApplyCropToPreview = useCallback(
+    (overrideRatio?: AspectRatioMode) => {
+      const working = workingCanvasRef.current;
+      if (!working) return;
+      const ratioToUse = overrideRatio ?? aspectMode;
+      setIsProcessing(true);
+      requestAnimationFrame(() => {
+        try {
+          if (warpedPreviewCanvasRef.current) {
+            warpedPreviewCanvasRef.current.width = 0;
+            warpedPreviewCanvasRef.current.height = 0;
+          }
+          warpedPreviewCanvasRef.current = warpPerspectiveCanvas(
+            working,
+            corners,
+            1100,
+            ratioToUse
+          );
+          if (stage === 'clean') {
+            renderCleanPreview();
+          } else {
+            setStage('clean');
+          }
+        } finally {
+          setIsProcessing(false);
+        }
+      });
+    },
+    [aspectMode, corners, stage, renderCleanPreview]
+  );
+
+  const commitToSheet = async (slotHint: 'front' | 'back' | 'append') => {
+    if (!activeItem) return;
+    setIsProcessing(true);
+    try {
+      const warpedHi = await warpPerspectiveFromBlob(
+        activeItem.file,
+        corners,
+        rotation,
+        2200,
+        straightenDeg,
+        flipHorizontal,
+        aspectMode
+      );
+      const cleanedHi = applyDocumentClean(warpedHi, preset, adjustments);
+
+      const dataUrl = cleanedHi.toDataURL('image/jpeg', 0.92);
+      const doc: CleanedDocument = {
+        id: `${activeItem.id}_${Date.now()}`,
+        sourceId: activeItem.id,
+        name: activeItem.name,
+        dataUrl,
+        width: cleanedHi.width,
+        height: cleanedHi.height,
+        aspectRatio: cleanedHi.width / Math.max(1, cleanedHi.height),
+        preset,
+        createdAt: Date.now(),
+      };
+
+      warpedHi.width = 0;
+      warpedHi.height = 0;
+      if (cleanedHi !== warpedHi) {
+        cleanedHi.width = 0;
+        cleanedHi.height = 0;
+      }
+
+      onAddToSheet(doc, slotHint);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleDownloadSinglePng = async () => {
+    if (!activeItem) return;
+    setIsProcessing(true);
+    try {
+      const warpedHi = await warpPerspectiveFromBlob(
+        activeItem.file,
+        corners,
+        rotation,
+        2200,
+        straightenDeg,
+        flipHorizontal,
+        aspectMode
+      );
+      const cleanedHi = applyDocumentClean(warpedHi, preset, adjustments);
+      const url = cleanedHi.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${activeItem.name.replace(/\.[^.]+$/, '')}_cleaned.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      warpedHi.width = 0;
+      warpedHi.height = 0;
+      if (cleanedHi !== warpedHi) {
+        cleanedHi.width = 0;
+        cleanedHi.height = 0;
+      }
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  if (!activeItem) {
+    return (
+      <section className="flex flex-1 flex-col items-center justify-center bg-[#F8FAFC] p-8 text-center">
+        <div className="max-w-md rounded-xl border border-[#E2E8F0] bg-white p-7">
+          <ScanLine className="mx-auto h-10 w-10 text-[#1D4ED8]" />
+          <h2 className="mt-4 text-lg font-semibold text-[#0F172A]">
+            Select or drop a customer document photo
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-[#475569]">
+            PrintDuniya automatically detects the 4 corners, cleans shadows and sharpens text like
+            Picture Manager Auto-Correct, and builds ready-to-print A4 sheets or Word files.
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenFolder}
+              className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E40AF] whitespace-nowrap"
+            >
+              Pick WhatsApp Folder
+            </button>
+            <button
+              type="button"
+              onClick={onLoadSample}
+              className="rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap"
+            >
+              Try Sample ID Pair
+            </button>
+          </div>
+          <p className="mt-4 text-xs text-[#64748B]">
+            Tip: Press{' '}
+            <kbd className="rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-[11px]">
+              Ctrl+V
+            </kbd>{' '}
+            after copying any photo inside WhatsApp Desktop.
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  const polygonPoints = corners
+    .map((p: Point) => `${(p.x * displaySize.width).toFixed(1)},${(p.y * displaySize.height).toFixed(1)}`)
+    .join(' ');
+
+  return (
+    <section className="flex min-w-0 flex-1 flex-col bg-[#F8FAFC]">
+      {/* Workspace Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white px-4 py-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center rounded-lg bg-[#F1F5F9] p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setStage('crop');
+                requestAnimationFrame(() => drawCropCanvas());
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                stage === 'crop'
+                  ? 'bg-white text-[#0F172A] shadow-xs'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
+              }`}
+            >
+              <Crop className="h-3.5 w-3.5" />
+              1. Adjust Corners
+            </button>
+            <button
+              type="button"
+              onClick={() => handleApplyCropToPreview()}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                stage === 'clean'
+                  ? 'bg-white text-[#0F172A] shadow-xs'
+                  : 'text-[#64748B] hover:text-[#0F172A]'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              2. Auto-Clean
+            </button>
+          </div>
+          <span className="hidden truncate font-mono text-xs text-[#64748B] xl:inline tabular-nums">
+            {origDims.width > 0 ? `${origDims.width}×${origDims.height}px` : ''}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {stage === 'crop' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (workingCanvasRef.current) {
+                    setCorners(
+                      detectDocumentCorners(
+                        workingCanvasRef.current,
+                        edgeMapRef.current ?? undefined
+                      )
+                    );
+                  }
+                }}
+                className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
+              >
+                Auto Corners
+              </button>
+              <button
+                type="button"
+                onClick={() => setCorners(FULL_CORNERS)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                Full
+              </button>
+              <button
+                type="button"
+                onClick={() => setRotation((r) => (r + 90) % 360)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+                90°
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlipHorizontal((f) => !f)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  flipHorizontal
+                    ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                    : 'border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#F8FAFC]'
+                }`}
+                title="Mirror horizontally"
+              >
+                <FlipHorizontal2 className="h-3.5 w-3.5" />
+                Flip
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApplyCropToPreview()}
+                disabled={isLoading || isProcessing}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:opacity-60 whitespace-nowrap"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Crop &amp; Auto-Clean
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onMouseDown={() => setShowOriginalClean(true)}
+                onMouseUp={() => setShowOriginalClean(false)}
+                onMouseLeave={() => setShowOriginalClean(false)}
+                onTouchStart={() => setShowOriginalClean(true)}
+                onTouchEnd={() => setShowOriginalClean(false)}
+                className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
+              >
+                Hold to Compare
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadSinglePng}
+                disabled={isProcessing}
+                className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Save PNG
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Straighten, Edge-Snap & Ratio Lock Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-1.5 text-xs text-[#475569]">
+        {stage === 'crop' ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2">
+              <span className="whitespace-nowrap">Fine Straighten</span>
+              <input
+                type="range"
+                min={-12}
+                max={12}
+                step={0.5}
+                value={straightenDeg}
+                onChange={(e) => setStraightenDeg(Number(e.target.value))}
+                className="w-24 accent-[#1D4ED8]"
+              />
+              <span className="w-10 font-mono text-[#0F172A] tabular-nums">
+                {straightenDeg > 0 ? `+${straightenDeg}°` : `${straightenDeg}°`}
+              </span>
+            </label>
+            {straightenDeg !== 0 && (
+              <button
+                type="button"
+                onClick={() => setStraightenDeg(0)}
+                className="text-xs font-medium text-[#1D4ED8] hover:underline whitespace-nowrap"
+              >
+                Reset tilt
+              </button>
+            )}
+            <label className="inline-flex cursor-pointer items-center gap-1.5 border-l border-[#E2E8F0] pl-3 select-none">
+              <input
+                type="checkbox"
+                checked={edgeSnap}
+                onChange={(e) => setEdgeSnap(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[#1D4ED8]"
+              />
+              <span className="whitespace-nowrap font-medium text-[#334155]">Edge Snap</span>
+            </label>
+          </div>
+        ) : (
+          <span className="text-xs text-[#64748B]">
+            Hold &ldquo;Hold to Compare&rdquo; to inspect raw vs. cleaned output.
+          </span>
+        )}
+
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] font-medium text-[#64748B] whitespace-nowrap">Ratio Lock:</span>
+          <div className="flex items-center rounded-md border border-[#E2E8F0] bg-white p-0.5">
+            {(
+              [
+                ['auto', 'Auto'],
+                ['id-cr80', 'ID 85.6×54'],
+                ['a4', 'A4 Sheet'],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => {
+                  setAspectMode(mode);
+                  if (stage === 'clean') {
+                    handleApplyCropToPreview(mode);
+                  }
+                }}
+                className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  aspectMode === mode
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Canvas Viewport */}
+      <div
+        ref={containerRef}
+        onPointerMove={handlePointerMove}
+        onPointerUp={() => {
+          setDraggingIndex(null);
+          setDraggingEdge(null);
+        }}
+        onPointerCancel={() => {
+          setDraggingIndex(null);
+          setDraggingEdge(null);
+        }}
+        className="relative flex flex-1 items-center justify-center overflow-hidden p-4 select-none"
+      >
+        {isLoading ? (
+          <div className="text-xs font-medium text-[#64748B]">Loading photo...</div>
+        ) : stage === 'crop' ? (
+          <div className="relative inline-block max-h-full max-w-full">
+            <canvas
+              ref={cropCanvasRef}
+              className="block max-h-[calc(100vh-330px)] max-w-full rounded border border-[#CBD5E1] bg-white"
+            />
+            {displaySize.width > 0 && (
+              <svg
+                width={displaySize.width}
+                height={displaySize.height}
+                viewBox={`0 0 ${displaySize.width} ${displaySize.height}`}
+                className="pointer-events-none absolute inset-0"
+              >
+                <polygon
+                  points={polygonPoints}
+                  fill="rgba(29, 78, 216, 0.12)"
+                  stroke="#1D4ED8"
+                  strokeWidth="2"
+                />
+              </svg>
+            )}
+
+            {/* 4 Side-Edge Midpoint Handles */}
+            {displaySize.width > 0 &&
+              [0, 1, 2, 3].map((edgeIdx) => {
+                const a = corners[edgeIdx];
+                const b = corners[(edgeIdx + 1) % 4];
+                const mx = (a.x + b.x) / 2;
+                const my = (a.y + b.y) / 2;
+                const edgeNames = ['Top', 'Right', 'Bottom', 'Left'];
+                return (
+                  <button
+                    key={`edge-${edgeIdx}`}
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+                      const rect = cropCanvasRef.current?.getBoundingClientRect();
+                      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+                      setDraggingEdge({
+                        edgeIdx,
+                        startPt: {
+                          x: (e.clientX - rect.left) / rect.width,
+                          y: (e.clientY - rect.top) / rect.height,
+                        },
+                        startCorners: corners.map((c) => ({ ...c })) as Corners,
+                      });
+                    }}
+                    style={{
+                      left: `${mx * 100}%`,
+                      top: `${my * 100}%`,
+                    }}
+                    title={`Drag ${edgeNames[edgeIdx]} side`}
+                    aria-label={`Drag ${edgeNames[edgeIdx]} edge`}
+                    className={`absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 cursor-move rounded-sm border-2 border-white bg-[#0F172A] shadow-sm transition-transform hover:scale-110 ${
+                      draggingEdge?.edgeIdx === edgeIdx ? 'scale-125 bg-[#1D4ED8]' : ''
+                    }`}
+                  />
+                );
+              })}
+
+            {/* 4 Corner Handles */}
+            {displaySize.width > 0 &&
+              corners.map((pt, idx) => (
+                <button
+                  key={CORNER_LABELS[idx]}
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+                    setDraggingIndex(idx);
+                  }}
+                  style={{
+                    left: `${pt.x * 100}%`,
+                    top: `${pt.y * 100}%`,
+                  }}
+                  aria-label={`Drag ${CORNER_LABELS[idx]} corner`}
+                  className={`absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white bg-[#1D4ED8] text-[10px] font-bold text-white shadow-md active:cursor-grabbing ${
+                    draggingIndex === idx ? 'scale-110 ring-2 ring-[#1D4ED8]/40' : ''
+                  }`}
+                >
+                  {CORNER_LABELS[idx]}
+                </button>
+              ))}
+
+            {draggingIndex !== null && (
+              <div className="pointer-events-none absolute top-3 right-3 overflow-hidden rounded-lg border-2 border-[#1D4ED8] bg-[#0F172A] shadow-lg">
+                <canvas ref={loupeCanvasRef} width={116} height={116} className="block" />
+                <div className="bg-[#0F172A] px-2 py-0.5 text-center font-mono text-[10px] text-white">
+                  Corner {CORNER_LABELS[draggingIndex]}
+                  {edgeSnap ? ' • Snap' : ''}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="relative flex max-h-full max-w-full items-center justify-center">
+            <canvas
+              ref={cleanCanvasRef}
+              className="block max-h-[calc(100vh-310px)] max-w-full rounded border border-[#CBD5E1] bg-white shadow-sm"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Auto-Clean & Add-to-Sheet Control Bar */}
+      <div className="border-t border-[#E2E8F0] bg-white px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
+            {(
+              [
+                ['auto', 'Auto Clean'],
+                ['bw', 'Crisp B&W'],
+                ['color', 'ID Color'],
+                ['original', 'Original'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setPreset(key);
+                  if (stage === 'crop') handleApplyCropToPreview();
+                }}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  preset === key
+                    ? 'bg-white text-[#1D4ED8] shadow-xs'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <label className="flex items-center gap-1.5 text-[#475569]">
+              <span className="whitespace-nowrap">Bright</span>
+              <input
+                type="range"
+                min={-35}
+                max={35}
+                value={adjustments.brightness}
+                onChange={(e) =>
+                  setAdjustments((a) => ({ ...a, brightness: Number(e.target.value) }))
+                }
+                className="w-16 accent-[#1D4ED8]"
+              />
+              <span className="w-6 font-mono text-[#0F172A] tabular-nums">
+                {adjustments.brightness}
+              </span>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-[#475569]">
+              <span className="whitespace-nowrap">Contrast</span>
+              <input
+                type="range"
+                min={-30}
+                max={50}
+                value={adjustments.contrast}
+                onChange={(e) =>
+                  setAdjustments((a) => ({ ...a, contrast: Number(e.target.value) }))
+                }
+                className="w-16 accent-[#1D4ED8]"
+              />
+              <span className="w-6 font-mono text-[#0F172A] tabular-nums">
+                {adjustments.contrast}
+              </span>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-[#475569]">
+              <span className="whitespace-nowrap">Whiten</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={adjustments.whiten}
+                onChange={(e) =>
+                  setAdjustments((a) => ({ ...a, whiten: Number(e.target.value) }))
+                }
+                className="w-16 accent-[#1D4ED8]"
+              />
+              <span className="w-8 font-mono text-[#0F172A] tabular-nums">
+                {adjustments.whiten}%
+              </span>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-[#475569]">
+              <span className="whitespace-nowrap">Sharpen</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={adjustments.sharpen}
+                onChange={(e) =>
+                  setAdjustments((a) => ({ ...a, sharpen: Number(e.target.value) }))
+                }
+                className="w-16 accent-[#1D4ED8]"
+              />
+              <span className="w-8 font-mono text-[#0F172A] tabular-nums">
+                {adjustments.sharpen}%
+              </span>
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-1.5 border-l border-[#E2E8F0] pl-3 text-[#334155] select-none">
+              <input
+                type="checkbox"
+                checked={adjustments.denoise}
+                onChange={(e) =>
+                  setAdjustments((a) => ({ ...a, denoise: e.target.checked }))
+                }
+                className="h-3.5 w-3.5 accent-[#1D4ED8]"
+              />
+              <span className="whitespace-nowrap font-medium">Denoise JPEG</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-2.5">
+          <span className="text-xs text-[#64748B]">Send cleaned image to A4 Print Sheet:</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={() => commitToSheet('front')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-60 whitespace-nowrap"
+            >
+              <ArrowUpToLine className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              Set ID Front (Top)
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={() => commitToSheet('back')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-60 whitespace-nowrap"
+            >
+              <ArrowDownToLine className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              Set ID Back (Bottom)
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={() => commitToSheet('append')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:opacity-60 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {isProcessing ? 'Processing...' : 'Add to Print Sheet'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

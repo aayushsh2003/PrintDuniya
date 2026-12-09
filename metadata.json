@@ -1,0 +1,6 @@
+{
+  "name": "PrintDesk Offline",
+  "description": "Offline-first printing shop studio for fast WhatsApp photo intake, 4-corner perspective crop, auto-clean, ID card up-and-down stacking, and direct print, PDF, and Word (.docx) export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
