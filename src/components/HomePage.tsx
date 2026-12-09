@@ -54,29 +54,29 @@ const COMPARISON_ROWS = [
 const CAPABILITIES = [
   {
     num: '01.',
-    title: 'Newest-First WhatsApp Intake & Ctrl+V Paste',
-    desc: 'Pick your Downloads or WhatsApp Images folder once—PrintDuniya reads timestamps and puts the latest customer photo right at the top, with 15-minute and Today filters. On your laptop, right-click Copy in WhatsApp Desktop and press Ctrl+V.',
+    title: 'Newest-First WhatsApp Intake, Auto-Watch & Ctrl+V Paste',
+    desc: 'Pick your Downloads or WhatsApp folder once—PrintDuniya puts the latest customer photo or PDF at the top, watches for new downloads every 3 seconds, and supports 15m/Today filters plus Ctrl+V paste.',
     icon: FolderOpen,
     span: 'lg:col-span-2',
   },
   {
     num: '02.',
     title: 'Offline QR Drop via USB Tethering',
-    desc: 'On your 2GB RAM PC, plug the phone via USB cable, enable USB Tethering (mobile data OFF), and scan the QR code to push photos directly into the PC tray with zero internet.',
+    desc: 'On your 2GB RAM PC, plug the phone via USB cable, enable USB Tethering (mobile data OFF), and scan the QR code to push photos and PDF documents directly into the PC tray with zero internet.',
     icon: QrCode,
     span: 'lg:col-span-1',
   },
   {
     num: '03.',
-    title: 'Auto 4-Corner Detection & Pixel Loupe',
-    desc: 'Automatically locates document or ID card corners on tilted photos. Drag any corner with a zoomed crosshair loupe, rotate 90°, flip horizontally, or fine-tilt straighten.',
+    title: 'Line-Fitted 4-Corner Crop, Edge Snap & Ratio Lock',
+    desc: 'Traces straight document edges even on rounded ID cards. Drag corners with magnetic Edge Snap and zoomed crosshair loupe, shift whole sides via midpoint handles, or lock true ID 85.6×54mm and A4 ratios.',
     icon: Crop,
     span: 'lg:col-span-1',
   },
   {
     num: '04.',
-    title: 'Shadow Removal, Crisp B&W & Sharpen',
-    desc: 'Replaces Microsoft Picture Manager Auto-Correct offline: flattens uneven desk lighting to clean white paper, sharpens blurry compressed text, and offers Crisp B&W or ID Color Boost.',
+    title: 'JPEG Denoise, Shadow Removal & Sauvola Crisp B&W',
+    desc: 'Replaces Microsoft Picture Manager Auto-Correct offline: cleans WhatsApp compression blocks, normalizes warm indoor light, removes dark shadows, and sharpens faint text with Sauvola B&W or portrait-safe ID Color.',
     icon: SlidersHorizontal,
     span: 'lg:col-span-2',
   },
@@ -103,7 +103,7 @@ const FAQS = [
   },
   {
     q: 'How do I transfer photos on my Celeron 2GB RAM PC without internet?',
-    a: 'Connect the phone with a USB cable, turn on USB Tethering (keep mobile data OFF), open Phone QR in PrintDuniya, select the USB network address, and scan the QR code with the phone camera to send photos directly.',
+    a: 'Connect the phone with a USB cable, turn on USB Tethering (keep mobile data OFF), open Phone QR in PrintDuniya, select the USB network address, and scan the QR code with the phone camera to send photos and PDFs directly.',
   },
   {
     q: 'Why will it not freeze or crash a 2GB RAM Celeron computer?',
@@ -139,13 +139,12 @@ export const HomePage: React.FC<HomePageProps> = ({
                 style={{ fontSize: 'clamp(2.15rem, 3.6vw, 3.35rem)', textWrap: 'balance' }}
                 className="mt-3 font-display font-bold leading-[1.08] tracking-tight text-[#0F172A]"
               >
-                Turn customer WhatsApp photos into clean prints in seconds.
+                Free offline printing software for WhatsApp photos, PDFs &amp; ID cards.
               </h1>
               <p className="mt-4 max-w-xl text-base leading-relaxed text-[#475569]">
-                <strong>PrintDuniya</strong> replaces folder hunting, manual 4-corner cropping,
-                Microsoft Picture Manager Auto-Correct, and Word image stacking in one lightweight
-                offline workspace—built to run identically on both your modern laptop and your
-                Celeron 2GB RAM PC.
+                <strong>PrintDuniya</strong> replaces WhatsApp folder hunting, manual 4-corner
+                cropping, Microsoft Picture Manager Auto-Correct, and Word image stacking in one
+                fast offline print shop studio—built for both modern laptops and Celeron 2GB RAM PCs.
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-3">
