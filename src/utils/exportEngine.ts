@@ -18,6 +18,7 @@ import type { DuplexPass, PaperSize, SheetSettings, SheetSlotItem } from '../typ
 
 export interface PlacedItem {
   item: SheetSlotItem;
+  personIndex?: number;
   xMm: number;
   yMm: number;
   wMm: number;
@@ -29,6 +30,29 @@ export interface ComputedPage {
   widthMm: number;
   heightMm: number;
   placements: PlacedItem[];
+}
+
+export interface PassportPersonSummary {
+  id: string;
+  name: string;
+  copies: number;
+  startPage: number;
+  endPage: number;
+  personIndex: number;
+}
+
+export interface PassportSheetAnalysis {
+  cols: number;
+  rowsPerPage: number;
+  slotsPerPage: number;
+  totalPhotos: number;
+  totalPages: number;
+  allFitOnOnePage: boolean;
+  overflowCount: number;
+  lastPageUsedBottomMm: number;
+  lastPageBlankBottomMm: number;
+  lastPageUsedPercent: number;
+  people: PassportPersonSummary[];
 }
 
 export const PAPER_DIMENSIONS: Record<PaperSize, { widthMm: number; heightMm: number; label: string }> = {
@@ -184,23 +208,21 @@ export function computeSheetPages(
       const passRows = 2;
       const passW = 35;
       const passH = 45;
-      const passGap = isPhoto4x6 ? 4 : Math.min(8, Math.max(4, settings.gapMm * 0.45));
+      const passGap = isPhoto4x6 ? 3 : Math.min(8, Math.max(2, settings.passportGapMm ?? 4));
 
       const stampCols = 4;
       const stampRows = isPhoto4x6 ? 1 : 2;
       const stampW = 20;
       const stampH = 25;
-      const stampGapX = isPhoto4x6 ? 3 : 8;
-      const stampGapY = 4;
-      const sectionGap = isPhoto4x6 ? 7 : 10;
+      const stampGapX = isPhoto4x6 ? 3 : 6;
+      const stampGapY = 3;
+      const sectionGap = isPhoto4x6 ? 6 : 8;
 
       const passGridW = passCols * passW + (passCols - 1) * passGap;
       const passGridH = passRows * passH + (passRows - 1) * passGap;
       const stampGridW = stampCols * stampW + (stampCols - 1) * stampGapX;
-      const stampGridH = stampRows * stampH + (stampRows - 1) * stampGapY;
-      const totalH = passGridH + sectionGap + stampGridH;
 
-      const startY = Math.max(3, (heightMm - totalH) / 2);
+      const startY = Math.max(4, settings.passportMarginMm ?? 6);
       const passStartX = Math.max(2, (widthMm - passGridW) / 2);
       const stampStartX = Math.max(2, (widthMm - stampGridW) / 2);
 
@@ -209,6 +231,7 @@ export function computeSheetPages(
         for (let c = 0; c < passCols; c++) {
           placements.push({
             item: primaryItem,
+            personIndex: 0,
             xMm: passStartX + c * (passW + passGap),
             yMm: startY + r * (passH + passGap),
             wMm: passW,
@@ -221,6 +244,7 @@ export function computeSheetPages(
         for (let c = 0; c < stampCols; c++) {
           placements.push({
             item: stampItem,
+            personIndex: items[1] ? 1 : 0,
             xMm: stampStartX + c * (stampW + stampGapX),
             yMm: stampStartY + r * (stampH + stampGapY),
             wMm: stampW,
@@ -231,69 +255,87 @@ export function computeSheetPages(
       return [{ pageIndex: 0, widthMm, heightMm, placements }];
     }
 
-    if (variant === 'visa-2x2') {
-      // 2x2 inch (51x51mm) International / US Visa grid
-      const cols = isPhoto4x6 ? 2 : 3;
-      const rows = isPhoto4x6 ? 2 : settings.passportCount >= 12 ? 3 : 2;
-      const totalSlots = cols * rows;
-      const gap = isPhoto4x6 ? 1.6 : Math.min(10, Math.max(4, settings.gapMm * 0.5));
-      const photoW = isPhoto4x6 ? Math.min(50.8, (widthMm - 3 - gap) / 2) : 51;
-      const photoH = photoW;
-      const gridW = cols * photoW + (cols - 1) * gap;
-      const gridH = rows * photoH + (rows - 1) * gap;
-      const startX = Math.max(1.5, (widthMm - gridW) / 2);
-      const startY = Math.max(2, (heightMm - gridH) / 2);
+    // Standard 35x45mm or Visa 2x2" (51x51mm): Top-down minimal-paper multi-person packing
+    const isVisa = variant === 'visa-2x2';
+    const gap = Math.max(2, Math.min(12, settings.passportGapMm ?? 3));
+    const marginX = isPhoto4x6 ? 3 : Math.max(4, Math.min(18, settings.passportMarginMm ?? 6));
+    const marginTop = isPhoto4x6 ? 3 : Math.max(4, Math.min(18, settings.passportMarginMm ?? 6));
+    const pUsableW = widthMm - marginX * 2;
+    const pUsableH = heightMm - marginTop * 2;
 
-      const placements: PlacedItem[] = [];
-      for (let slot = 0; slot < totalSlots; slot++) {
-        const sourceItem = items[slot % items.length];
-        const c = slot % cols;
-        const r = Math.floor(slot / cols);
-        placements.push({
-          item: sourceItem,
-          xMm: startX + c * (photoW + gap),
-          yMm: startY + r * (photoH + gap),
+    const photoW = isVisa
+      ? isPhoto4x6
+        ? Math.min(50.8, (widthMm - 3 - gap) / 2)
+        : 51
+      : 35;
+    const photoH = isVisa ? photoW : 45;
+
+    const maxColsFit = Math.max(1, Math.floor((pUsableW + gap) / (photoW + gap)));
+    const cols =
+      !isVisa && !isPhoto4x6 && settings.passportCols === 4
+        ? Math.min(4, maxColsFit)
+        : maxColsFit;
+    const rowsPerPage = Math.max(1, Math.floor((pUsableH + gap) / (photoH + gap)));
+
+    const gridW = cols * photoW + (cols - 1) * gap;
+    const startX = Math.max(2, (widthMm - gridW) / 2);
+    const startY = marginTop;
+    const packTight = settings.passportPackTight !== false;
+    const defaultCopies = Math.max(1, Math.round(settings.passportCount || 8));
+
+    const pagesMap = new Map<number, PlacedItem[]>();
+    let curPage = 0;
+    let curRow = 0;
+    let curCol = 0;
+
+    const advanceSlot = () => {
+      curCol += 1;
+      if (curCol >= cols) {
+        curCol = 0;
+        curRow += 1;
+        if (curRow >= rowsPerPage) {
+          curRow = 0;
+          curPage += 1;
+        }
+      }
+    };
+
+    items.forEach((item, personIdx) => {
+      const copies = Math.max(1, Math.min(120, Math.round(item.copies ?? defaultCopies)));
+      if (!packTight && personIdx > 0 && curCol > 0) {
+        curCol = 0;
+        curRow += 1;
+        if (curRow >= rowsPerPage) {
+          curRow = 0;
+          curPage += 1;
+        }
+      }
+
+      for (let k = 0; k < copies; k++) {
+        if (!pagesMap.has(curPage)) pagesMap.set(curPage, []);
+        pagesMap.get(curPage)!.push({
+          item,
+          personIndex: personIdx,
+          xMm: startX + curCol * (photoW + gap),
+          yMm: startY + curRow * (photoH + gap),
           wMm: photoW,
           hMm: photoH,
         });
+        advanceSlot();
       }
-      return [{ pageIndex: 0, widthMm, heightMm, placements }];
-    }
+    });
 
-    // Standard 35x45mm Passport Photo grid
-    const cols = isPhoto4x6 ? 2 : 4;
-    const rows = isPhoto4x6
-      ? settings.passportCount >= 6
-        ? 3
-        : 2
-      : settings.passportCount >= 12
-      ? 3
-      : 2;
-    const totalSlots = cols * rows;
-    const photoW = 35;
-    const photoH = 45;
-    const gap = isPhoto4x6
-      ? Math.min(6, Math.max(3, settings.gapMm * 0.35))
-      : Math.min(10, Math.max(3, settings.gapMm * 0.5));
-    const gridW = cols * photoW + (cols - 1) * gap;
-    const gridH = rows * photoH + (rows - 1) * gap;
-    const startX = Math.max(2, (widthMm - gridW) / 2);
-    const startY = Math.max(2, (heightMm - gridH) / 2);
-
-    const placements: PlacedItem[] = [];
-    for (let slot = 0; slot < totalSlots; slot++) {
-      const sourceItem = items[slot % items.length];
-      const c = slot % cols;
-      const r = Math.floor(slot / cols);
-      placements.push({
-        item: sourceItem,
-        xMm: startX + c * (photoW + gap),
-        yMm: startY + r * (photoH + gap),
-        wMm: photoW,
-        hMm: photoH,
+    const pages: ComputedPage[] = [];
+    const totalPagesCount = Math.max(1, ...Array.from(pagesMap.keys()).map((p) => p + 1));
+    for (let p = 0; p < totalPagesCount; p++) {
+      pages.push({
+        pageIndex: p,
+        widthMm,
+        heightMm,
+        placements: pagesMap.get(p) || [],
       });
     }
-    return [{ pageIndex: 0, widthMm, heightMm, placements }];
+    return pages;
   }
 
   if (settings.layoutMode === 'labels-grid') {
@@ -392,6 +434,113 @@ export function computeSheetPages(
     pages.push({ pageIndex: pages.length, widthMm, heightMm, placements });
   }
   return pages;
+}
+
+export function analyzePassportSheetFit(
+  items: SheetSlotItem[],
+  settings: SheetSettings
+): PassportSheetAnalysis {
+  const { widthMm, heightMm } = PAPER_DIMENSIONS[settings.paperSize];
+  const isPhoto4x6 = settings.paperSize === 'PHOTO_4X6';
+  const variant = settings.passportVariant || 'standard';
+  const isVisa = variant === 'visa-2x2';
+  const gap = Math.max(2, Math.min(12, settings.passportGapMm ?? 3));
+  const marginX = isPhoto4x6 ? 3 : Math.max(4, Math.min(18, settings.passportMarginMm ?? 6));
+  const marginTop = isPhoto4x6 ? 3 : Math.max(4, Math.min(18, settings.passportMarginMm ?? 6));
+  const pUsableW = widthMm - marginX * 2;
+  const pUsableH = heightMm - marginTop * 2;
+
+  const photoW = isVisa
+    ? isPhoto4x6
+      ? Math.min(50.8, (widthMm - 3 - gap) / 2)
+      : 51
+    : 35;
+  const photoH = isVisa ? photoW : 45;
+  const maxColsFit = Math.max(1, Math.floor((pUsableW + gap) / (photoW + gap)));
+  const cols =
+    !isVisa && !isPhoto4x6 && settings.passportCols === 4
+      ? Math.min(4, maxColsFit)
+      : maxColsFit;
+  const rowsPerPage = Math.max(1, Math.floor((pUsableH + gap) / (photoH + gap)));
+  const slotsPerPage = cols * rowsPerPage;
+
+  if (items.length === 0) {
+    return {
+      cols,
+      rowsPerPage,
+      slotsPerPage,
+      totalPhotos: 0,
+      totalPages: 1,
+      allFitOnOnePage: true,
+      overflowCount: 0,
+      lastPageUsedBottomMm: 0,
+      lastPageBlankBottomMm: Math.round(heightMm),
+      lastPageUsedPercent: 0,
+      people: [],
+    };
+  }
+
+  const pages = computeSheetPages(items, { ...settings, layoutMode: 'passport-grid' });
+  const defaultCopies = Math.max(1, Math.round(settings.passportCount || 8));
+
+  const people: PassportPersonSummary[] = items.map((item, idx) => {
+    const copies =
+      variant === 'combo-stamp'
+        ? idx === 0
+          ? isPhoto4x6
+            ? 4
+            : 8
+          : isPhoto4x6
+          ? 4
+          : 8
+        : Math.max(1, Math.min(120, Math.round(item.copies ?? defaultCopies)));
+    let startPage = 1;
+    let endPage = 1;
+    const matchedPages: number[] = [];
+    pages.forEach((p) => {
+      if (p.placements.some((pl) => pl.personIndex === idx || pl.item.id === item.id)) {
+        matchedPages.push(p.pageIndex + 1);
+      }
+    });
+    if (matchedPages.length > 0) {
+      startPage = matchedPages[0];
+      endPage = matchedPages[matchedPages.length - 1];
+    }
+    return {
+      id: item.id,
+      name: item.name,
+      copies,
+      startPage,
+      endPage,
+      personIndex: idx,
+    };
+  });
+
+  const totalPhotos = pages.reduce((sum, p) => sum + p.placements.length, 0);
+  const page1Count = pages[0]?.placements.length || 0;
+  const overflowCount = Math.max(0, totalPhotos - page1Count);
+  const lastPage = pages[pages.length - 1];
+  const lastPageBottom =
+    lastPage && lastPage.placements.length > 0
+      ? Math.max(...lastPage.placements.map((pl) => pl.yMm + pl.hMm))
+      : 0;
+  const usedBottomMm = Math.round(lastPageBottom);
+  const blankBottomMm = Math.max(0, Math.round(heightMm - lastPageBottom - 4));
+  const usedPercent = Math.min(100, Math.round((lastPageBottom / heightMm) * 100));
+
+  return {
+    cols,
+    rowsPerPage,
+    slotsPerPage,
+    totalPhotos,
+    totalPages: pages.length,
+    allFitOnOnePage: pages.length === 1,
+    overflowCount,
+    lastPageUsedBottomMm: usedBottomMm,
+    lastPageBlankBottomMm: blankBottomMm,
+    lastPageUsedPercent: usedPercent,
+    people,
+  };
 }
 
 export function applyPrinterScale(
@@ -552,10 +701,29 @@ function buildJsPdfDocument(
 
       if (settings.showCutGuides) {
         doc.setDrawColor(148, 163, 184);
-        doc.setLineWidth(0.25);
-        doc.setLineDashPattern([2, 2], 0);
+        doc.setLineWidth(0.22);
+        doc.setLineDashPattern([1.6, 1.6], 0);
         doc.rect(placed.xMm, placed.yMm, placed.wMm, placed.hMm);
         doc.setLineDashPattern([], 0);
+
+        if (settings.layoutMode === 'passport-grid') {
+          const tick = 1.4;
+          const x1 = placed.xMm;
+          const y1 = placed.yMm;
+          const x2 = placed.xMm + placed.wMm;
+          const y2 = placed.yMm + placed.hMm;
+          doc.setDrawColor(71, 85, 105);
+          doc.setLineWidth(0.24);
+          // Corner crop tick marks (stay tight around photo so blank bottom stays clean)
+          doc.line(x1 - tick, y1, x1, y1);
+          doc.line(x1, y1 - tick, x1, y1);
+          doc.line(x2, y1, x2 + tick, y1);
+          doc.line(x2, y1 - tick, x2, y1);
+          doc.line(x1 - tick, y2, x1, y2);
+          doc.line(x1, y2, x1, y2 + tick);
+          doc.line(x2, y2, x2 + tick, y2);
+          doc.line(x2, y2, x2, y2 + tick);
+        }
       }
     }
   });
@@ -715,11 +883,7 @@ export async function exportToDocx(
     if (useGridTable) {
       const colCount =
         settings.layoutMode === 'passport-grid'
-          ? settings.paperSize === 'PHOTO_4X6'
-            ? 2
-            : settings.passportVariant === 'visa-2x2'
-            ? 3
-            : 4
+          ? analyzePassportSheetFit(items, settings).cols
           : settings.layoutMode === 'labels-grid'
           ? settings.paperSize === 'PHOTO_4X6'
             ? 2
@@ -727,11 +891,34 @@ export async function exportToDocx(
             ? 3
             : 2
           : 2;
-      const rowsData: PlacedItem[][] = [];
       const sorted = [...page.placements].sort((a, b) => a.yMm - b.yMm || a.xMm - b.xMm);
-      for (let i = 0; i < sorted.length; i += colCount) {
-        rowsData.push(sorted.slice(i, i + colCount));
+      const uniqueRowYs: number[] = [];
+      for (const p of sorted) {
+        if (!uniqueRowYs.some((ry) => Math.abs(ry - p.yMm) < 2)) {
+          uniqueRowYs.push(p.yMm);
+        }
       }
+      const uniqueColXs: number[] = [];
+      for (const p of sorted) {
+        if (!uniqueColXs.some((cx) => Math.abs(cx - p.xMm) < 2)) {
+          uniqueColXs.push(p.xMm);
+        }
+      }
+      uniqueColXs.sort((a, b) => a - b);
+
+      const effectiveCols = Math.max(colCount, uniqueColXs.length || 1);
+      const rowsData: Array<Array<PlacedItem | undefined>> = uniqueRowYs.map((ry) => {
+        const rowSlots: Array<PlacedItem | undefined> = Array(effectiveCols).fill(undefined);
+        sorted
+          .filter((p) => Math.abs(p.yMm - ry) < 2)
+          .forEach((p) => {
+            const colIdx = uniqueColXs.findIndex((cx) => Math.abs(cx - p.xMm) < 2);
+            if (colIdx >= 0 && colIdx < effectiveCols) {
+              rowSlots[colIdx] = p;
+            }
+          });
+        return rowSlots;
+      });
 
       const noBorders = {
         top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
@@ -741,7 +928,7 @@ export async function exportToDocx(
       };
 
       const tableRows = rowsData.map((rowItems) => {
-        const cells = Array.from({ length: colCount }, (_, colIdx) => {
+        const cells = Array.from({ length: effectiveCols }, (_, colIdx) => {
           const placed = rowItems[colIdx];
           if (!placed) {
             return new TableCell({
@@ -754,10 +941,10 @@ export async function exportToDocx(
           return new TableCell({
             borders: noBorders,
             margins: {
-              top: convertMillimetersToTwip(Math.max(2, settings.gapMm / 2)),
-              bottom: convertMillimetersToTwip(Math.max(2, settings.gapMm / 2)),
-              left: convertMillimetersToTwip(2),
-              right: convertMillimetersToTwip(2),
+              top: convertMillimetersToTwip(Math.max(1.5, (settings.passportGapMm ?? settings.gapMm) / 2)),
+              bottom: convertMillimetersToTwip(Math.max(1.5, (settings.passportGapMm ?? settings.gapMm) / 2)),
+              left: convertMillimetersToTwip(1.5),
+              right: convertMillimetersToTwip(1.5),
             },
             children: [
               new Paragraph({

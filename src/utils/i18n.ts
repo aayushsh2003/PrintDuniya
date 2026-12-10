@@ -48,6 +48,7 @@ export const UI_COPY: Record<
     pinStamp: string;
     compressPdf: string;
     labelsBtn: string;
+    passportSheetBtn: string;
   }
 > = {
   en: {
@@ -96,6 +97,7 @@ export const UI_COPY: Record<
     pinStamp: 'Pin Stamp',
     compressPdf: 'PDF ≤ Size',
     labelsBtn: 'Make Label',
+    passportSheetBtn: 'Passport Sheet',
   },
   hi: {
     navHome: 'होम',
@@ -143,5 +145,6 @@ export const UI_COPY: Record<
     pinStamp: 'स्टाम्प पिन',
     compressPdf: 'PDF ≤ साइज़',
     labelsBtn: 'लेबल बनाएं',
+    passportSheetBtn: 'पासपोर्ट शीट',
   },
 };

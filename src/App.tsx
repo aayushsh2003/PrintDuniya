@@ -60,6 +60,10 @@ const DEFAULT_SETTINGS: SheetSettings = {
   mirrorMode: false,
   passportCount: 8,
   passportVariant: 'standard',
+  passportPackTight: true,
+  passportCols: 'auto',
+  passportGapMm: 3,
+  passportMarginMm: 6,
   labelsPerPage: 12,
   printerScalePercent: 100,
   watermarkText: '',
@@ -1095,6 +1099,13 @@ export default function App() {
     [sheetItems]
   );
 
+  const handleUpdateItemCopies = useCallback((id: string, copies: number) => {
+    const safe = Math.max(1, Math.min(120, Math.round(copies)));
+    setSheetItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, copies: safe } : item))
+    );
+  }, []);
+
   const handleRemoveIntake = useCallback(
     (id: string) => {
       setIntakeItems((prev) => {
@@ -1426,6 +1437,8 @@ export default function App() {
                 onUpdateSettings={(patch) =>
                   setSheetSettings((prev) => ({ ...prev, ...patch }))
                 }
+                onUpdateItemCopies={handleUpdateItemCopies}
+                onOpenFullSheet={() => setViewMode('sheet')}
                 onAddGeneratedSheetItem={handleAddGeneratedSheetItem}
                 onPrintCalibration={handlePrintCalibration}
                 onSwapFirstTwo={() =>
@@ -1451,6 +1464,7 @@ export default function App() {
               fullWidth
               language={language}
               onUpdateSettings={(patch) => setSheetSettings((prev) => ({ ...prev, ...patch }))}
+              onUpdateItemCopies={handleUpdateItemCopies}
               onAddGeneratedSheetItem={handleAddGeneratedSheetItem}
               onPrintCalibration={handlePrintCalibration}
               onSwapFirstTwo={() =>
@@ -1837,58 +1851,115 @@ export default function App() {
                 height: `${page.heightMm}mm`,
               }}
             >
-              {page.placements.map((placed, idx) => (
-                <div
-                  key={`${placed.item.id}-print-${idx}`}
-                  style={{
-                    position: 'absolute',
-                    left: `${placed.xMm}mm`,
-                    top: `${placed.yMm}mm`,
-                    width: `${placed.wMm}mm`,
-                    height: `${placed.hMm}mm`,
-                    border: sheetSettings.showCutGuides ? '0.25mm dashed #94A3B8' : 'none',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <img
-                    src={placed.item.dataUrl}
-                    alt={placed.item.name}
+              {page.placements.map((placed, idx) => {
+                const isPassportCrop =
+                  sheetSettings.showCutGuides && sheetSettings.layoutMode === 'passport-grid';
+                return (
+                  <div
+                    key={`${placed.item.id}-print-${idx}`}
                     style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'fill',
-                      display: 'block',
-                      transform: sheetSettings.mirrorMode ? 'scaleX(-1)' : undefined,
+                      position: 'absolute',
+                      left: `${placed.xMm}mm`,
+                      top: `${placed.yMm}mm`,
+                      width: `${placed.wMm}mm`,
+                      height: `${placed.hMm}mm`,
+                      border: sheetSettings.showCutGuides ? '0.25mm dashed #94A3B8' : 'none',
+                      overflow: isPassportCrop ? 'visible' : 'hidden',
                     }}
-                  />
-                  {sheetSettings.watermarkText.trim() && (
-                    <div
+                  >
+                    <img
+                      src={placed.item.dataUrl}
+                      alt={placed.item.name}
                       style={{
-                        position: 'absolute',
-                        inset: 0,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        pointerEvents: 'none',
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'fill',
+                        display: 'block',
+                        transform: sheetSettings.mirrorMode ? 'scaleX(-1)' : undefined,
                       }}
-                    >
-                      <span
+                    />
+                    {isPassportCrop && (
+                      <>
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: '-0.8mm',
+                            left: '-0.8mm',
+                            width: '1.4mm',
+                            height: '1.4mm',
+                            borderTop: '0.28mm solid #334155',
+                            borderLeft: '0.28mm solid #334155',
+                            pointerEvents: 'none',
+                          }}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: '-0.8mm',
+                            right: '-0.8mm',
+                            width: '1.4mm',
+                            height: '1.4mm',
+                            borderTop: '0.28mm solid #334155',
+                            borderRight: '0.28mm solid #334155',
+                            pointerEvents: 'none',
+                          }}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            bottom: '-0.8mm',
+                            left: '-0.8mm',
+                            width: '1.4mm',
+                            height: '1.4mm',
+                            borderBottom: '0.28mm solid #334155',
+                            borderLeft: '0.28mm solid #334155',
+                            pointerEvents: 'none',
+                          }}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            bottom: '-0.8mm',
+                            right: '-0.8mm',
+                            width: '1.4mm',
+                            height: '1.4mm',
+                            borderBottom: '0.28mm solid #334155',
+                            borderRight: '0.28mm solid #334155',
+                            pointerEvents: 'none',
+                          }}
+                        />
+                      </>
+                    )}
+                    {sheetSettings.watermarkText.trim() && (
+                      <div
                         style={{
-                          transform: 'rotate(-24deg)',
-                          fontSize: '11pt',
-                          fontWeight: 800,
-                          letterSpacing: '0.08em',
-                          textTransform: 'uppercase',
-                          color: 'rgba(15, 23, 42, 0.28)',
-                          whiteSpace: 'nowrap',
+                          position: 'absolute',
+                          inset: 0,
+                          overflow: 'hidden',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          pointerEvents: 'none',
                         }}
                       >
-                        {sheetSettings.watermarkText}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              ))}
+                        <span
+                          style={{
+                            transform: 'rotate(-24deg)',
+                            fontSize: '11pt',
+                            fontWeight: 800,
+                            letterSpacing: '0.08em',
+                            textTransform: 'uppercase',
+                            color: 'rgba(15, 23, 42, 0.28)',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {sheetSettings.watermarkText}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ))
         )}

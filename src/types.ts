@@ -102,6 +102,7 @@ export interface SheetSlotItem {
   dataUrl: string;
   width: number;
   height: number;
+  copies?: number;
 }
 
 export interface SheetSettings {
@@ -113,8 +114,12 @@ export interface SheetSettings {
   showCutGuides: boolean;
   duplicateIdPair: boolean;
   mirrorMode: boolean;
-  passportCount: 4 | 6 | 8 | 12;
+  passportCount: 4 | 6 | 8 | 12 | number;
   passportVariant: PassportGridVariant;
+  passportPackTight?: boolean;
+  passportCols?: 'auto' | 4 | 5;
+  passportGapMm?: number;
+  passportMarginMm?: number;
   labelsPerPage: 12 | 24;
   printerScalePercent: number; // 92 to 108 (100 = 1:1 exact mm)
   watermarkText: string;
