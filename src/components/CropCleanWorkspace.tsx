@@ -7,10 +7,14 @@ import {
   Download,
   FlipHorizontal2,
   Maximize2,
+  Pin,
   Plus,
   RotateCw,
   ScanLine,
   SlidersHorizontal,
+  Stamp,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type {
   AppLanguage,
@@ -19,9 +23,11 @@ import type {
   Corners,
   FilterAdjustments,
   FilterPreset,
+  FormStampAsset,
   IntakeItem,
   PassportBgMode,
   PassportStudioOptions,
+  PlacedFormOverlay,
   Point,
 } from '../types';
 import { UI_COPY } from '../utils/i18n';
@@ -35,6 +41,7 @@ import {
   compressCanvasToTargetKb,
   detectDocumentCorners,
   loadWorkingCanvas,
+  renderFormOverlaysOnCanvas,
   snapPointToEdge,
   warpPerspectiveCanvas,
   warpPerspectiveFromBlob,
@@ -45,6 +52,8 @@ interface CropCleanWorkspaceProps {
   activeItem: IntakeItem | null;
   language?: AppLanguage;
   actionSignal?: { type: 'advance' | 'add'; seq: number } | null;
+  savedStamps?: FormStampAsset[];
+  onSaveStamp?: (stamp: FormStampAsset) => void;
   onAddToSheet: (doc: CleanedDocument, slotHint?: 'front' | 'back' | 'append') => void;
   onOpenFolder: () => void;
   onLoadSample: () => void;
@@ -78,6 +87,8 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
   activeItem,
   language = 'en',
   actionSignal = null,
+  savedStamps = [],
+  onSaveStamp,
   onAddToSheet,
   onOpenFolder,
   onLoadSample,
@@ -100,6 +111,17 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
   const [cardPresetOpen, setCardPresetOpen] = useState(false);
   const [passportPanelOpen, setPassportPanelOpen] = useState(false);
   const [passportOpts, setPassportOpts] = useState<PassportStudioOptions>(DEFAULT_PASSPORT_OPTS);
+
+  const [overlayPanelOpen, setOverlayPanelOpen] = useState(false);
+  const [placedOverlays, setPlacedOverlays] = useState<PlacedFormOverlay[]>([]);
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+  const [draggingOverlay, setDraggingOverlay] = useState<{
+    id: string;
+    startClientX: number;
+    startClientY: number;
+    origXNorm: number;
+    origYNorm: number;
+  } | null>(null);
 
   const [preset, setPreset] = useState<FilterPreset>('auto');
   const [adjustments, setAdjustments] = useState<FilterAdjustments>(DEFAULT_ADJUSTMENTS);
@@ -187,6 +209,9 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     setAdjustments(DEFAULT_ADJUSTMENTS);
     setPassportOpts(DEFAULT_PASSPORT_OPTS);
     setPassportPanelOpen(false);
+    setOverlayPanelOpen(false);
+    setPlacedOverlays([]);
+    setSelectedOverlayId(null);
   }, [activeItem?.id]);
 
   useEffect(() => {
@@ -274,6 +299,20 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (draggingOverlay && cleanCanvasRef.current) {
+        const rect = cleanCanvasRef.current.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const dxNorm = (e.clientX - draggingOverlay.startClientX) / rect.width;
+          const dyNorm = (e.clientY - draggingOverlay.startClientY) / rect.height;
+          const nx = Math.max(0.04, Math.min(0.96, draggingOverlay.origXNorm + dxNorm));
+          const ny = Math.max(0.04, Math.min(0.96, draggingOverlay.origYNorm + dyNorm));
+          setPlacedOverlays((prev) =>
+            prev.map((ov) => (ov.id === draggingOverlay.id ? { ...ov, xNorm: nx, yNorm: ny } : ov))
+          );
+        }
+        return;
+      }
+
       if ((draggingIndex === null && draggingEdge === null) || !cropCanvasRef.current) return;
       const rect = cropCanvasRef.current.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
@@ -314,7 +353,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
         setCorners(next);
       }
     },
-    [draggingIndex, draggingEdge, edgeSnap]
+    [draggingOverlay, draggingIndex, draggingEdge, edgeSnap]
   );
 
   const handleApplyCropToPreview = useCallback(
@@ -361,15 +400,21 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     );
     const cleanedHi = applyDocumentClean(warpedHi, preset, adjustments);
     const enhancedHi = applyPassportEnhancements(cleanedHi, passportOpts);
-    return { warpedHi, cleanedHi, enhancedHi };
+    const compositedHi = await renderFormOverlaysOnCanvas(enhancedHi, placedOverlays);
+    return { warpedHi, cleanedHi, enhancedHi, compositedHi };
   };
 
   const cleanupCanvasSet = (set: {
     warpedHi: HTMLCanvasElement;
     cleanedHi: HTMLCanvasElement;
     enhancedHi: HTMLCanvasElement;
+    compositedHi: HTMLCanvasElement;
   }) => {
-    const { warpedHi, cleanedHi, enhancedHi } = set;
+    const { warpedHi, cleanedHi, enhancedHi, compositedHi } = set;
+    if (compositedHi !== enhancedHi && compositedHi !== cleanedHi && compositedHi !== warpedHi) {
+      compositedHi.width = 0;
+      compositedHi.height = 0;
+    }
     if (enhancedHi !== cleanedHi && enhancedHi !== warpedHi) {
       enhancedHi.width = 0;
       enhancedHi.height = 0;
@@ -382,23 +427,80 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     warpedHi.height = 0;
   };
 
+  const handlePinCurrentAsStamp = async () => {
+    if (!activeItem || !onSaveStamp) return;
+    setIsProcessing(true);
+    try {
+      const built = await buildFinalHiResCanvas(900);
+      if (!built) return;
+      const { compositedHi } = built;
+      const isSig = preset === 'signature';
+      let dataUrl: string;
+      if (isSig) {
+        const blob = await canvasToTransparentSignatureBlob(compositedHi);
+        dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Failed to encode stamp'));
+          reader.readAsDataURL(blob);
+        });
+      } else {
+        dataUrl = compositedHi.toDataURL('image/jpeg', 0.92);
+      }
+
+      const shortName = activeItem.name.replace(/\.[^.]+$/, '').slice(0, 14);
+      onSaveStamp({
+        id: `stamp_${Date.now()}`,
+        label: isSig ? `Sign · ${shortName}` : `Photo · ${shortName}`,
+        kind: isSig ? 'signature' : 'photo',
+        dataUrl,
+        width: compositedHi.width,
+        height: compositedHi.height,
+      });
+      cleanupCanvasSet(built);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handlePlaceStampOverlay = (stamp: FormStampAsset) => {
+    const id = `ov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const defaultWidthNorm = stamp.kind === 'signature' ? 0.24 : 0.18;
+    const aspectRatio = stamp.width / Math.max(1, stamp.height);
+    setPlacedOverlays((prev) => [
+      ...prev,
+      {
+        id,
+        stampId: stamp.id,
+        label: stamp.label,
+        dataUrl: stamp.dataUrl,
+        xNorm: stamp.kind === 'signature' ? 0.72 : 0.78,
+        yNorm: stamp.kind === 'signature' ? 0.76 : 0.26,
+        widthNorm: defaultWidthNorm,
+        aspectRatio,
+      },
+    ]);
+    setSelectedOverlayId(id);
+    setWipeEnabled(false);
+  };
+
   const commitToSheet = async (slotHint: 'front' | 'back' | 'append') => {
     if (!activeItem) return;
     setIsProcessing(true);
     try {
       const built = await buildFinalHiResCanvas(2200);
       if (!built) return;
-      const { enhancedHi } = built;
+      const { compositedHi } = built;
 
-      const dataUrl = enhancedHi.toDataURL('image/jpeg', 0.92);
+      const dataUrl = compositedHi.toDataURL('image/jpeg', 0.92);
       const doc: CleanedDocument = {
         id: `${activeItem.id}_${Date.now()}`,
         sourceId: activeItem.id,
         name: activeItem.name,
         dataUrl,
-        width: enhancedHi.width,
-        height: enhancedHi.height,
-        aspectRatio: enhancedHi.width / Math.max(1, enhancedHi.height),
+        width: compositedHi.width,
+        height: compositedHi.height,
+        aspectRatio: compositedHi.width / Math.max(1, compositedHi.height),
         preset,
         createdAt: Date.now(),
       };
@@ -416,15 +518,15 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     try {
       const built = await buildFinalHiResCanvas(2200);
       if (!built) return;
-      const { enhancedHi } = built;
+      const { compositedHi } = built;
       let url: string;
       let revokeAfter = false;
       if (transparentSig) {
-        const blob = await canvasToTransparentSignatureBlob(enhancedHi);
+        const blob = await canvasToTransparentSignatureBlob(compositedHi);
         url = URL.createObjectURL(blob);
         revokeAfter = true;
       } else {
-        url = enhancedHi.toDataURL('image/png');
+        url = compositedHi.toDataURL('image/png');
       }
       const a = document.createElement('a');
       a.href = url;
@@ -449,8 +551,8 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     try {
       const built = await buildFinalHiResCanvas(1600);
       if (!built) return;
-      const { enhancedHi } = built;
-      const { blob, actualKb } = await compressCanvasToTargetKb(enhancedHi, targetKb);
+      const { compositedHi } = built;
+      const { blob, actualKb } = await compressCanvasToTargetKb(compositedHi, targetKb);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -647,6 +749,28 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                     >
                       Passport Photo (35×45 mm)
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAspectMode('visa-2x2');
+                        setPassportPanelOpen(true);
+                        setCardPresetOpen(false);
+                      }}
+                      className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                    >
+                      Visa Photo (2×2&quot; / 51×51 mm)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAspectMode('stamp-20x25');
+                        setPassportPanelOpen(true);
+                        setCardPresetOpen(false);
+                      }}
+                      className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                    >
+                      Stamp Photo (20×25 mm)
+                    </button>
                   </div>
                 )}
               </div>
@@ -717,6 +841,31 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 }`}
               >
                 {copy.passportStudio}
+              </button>
+              {onSaveStamp && (
+                <button
+                  type="button"
+                  onClick={handlePinCurrentAsStamp}
+                  disabled={isProcessing}
+                  title="Save cleaned photo or signature to paste onto forms"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
+                >
+                  <Pin className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                  {copy.pinStamp}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setOverlayPanelOpen((p) => !p)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  overlayPanelOpen || placedOverlays.length > 0
+                    ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                    : 'border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <Stamp className="h-3.5 w-3.5" />
+                {copy.formOverlay}
+                {placedOverlays.length > 0 ? ` (${placedOverlays.length})` : ''}
               </button>
               <button
                 type="button"
@@ -860,6 +1009,8 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 ['auto', 'Auto'],
                 ['id-cr80', 'ID 85.6×54'],
                 ['passport-35x45', 'Passport 35×45'],
+                ['visa-2x2', 'Visa 2×2"'],
+                ['stamp-20x25', 'Stamp 20×25'],
                 ['a4', 'A4 Sheet'],
               ] as const
             ).map(([mode, label]) => (
@@ -892,10 +1043,12 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
         onPointerUp={() => {
           setDraggingIndex(null);
           setDraggingEdge(null);
+          setDraggingOverlay(null);
         }}
         onPointerCancel={() => {
           setDraggingIndex(null);
           setDraggingEdge(null);
+          setDraggingOverlay(null);
         }}
         className="relative flex flex-1 items-center justify-center overflow-hidden p-4 select-none"
       >
@@ -997,11 +1150,67 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
             )}
           </div>
         ) : (
-          <div className="relative flex max-h-full max-w-full items-center justify-center">
+          <div className="relative inline-block max-h-full max-w-full">
             <canvas
               ref={cleanCanvasRef}
+              onClick={() => setSelectedOverlayId(null)}
               className="block max-h-[calc(100vh-330px)] max-w-full rounded border border-[#CBD5E1] bg-white shadow-sm"
             />
+            {!wipeEnabled &&
+              placedOverlays.map((ov) => {
+                const isSelected = selectedOverlayId === ov.id;
+                return (
+                  <div
+                    key={ov.id}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+                      setSelectedOverlayId(ov.id);
+                      setDraggingOverlay({
+                        id: ov.id,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        origXNorm: ov.xNorm,
+                        origYNorm: ov.yNorm,
+                      });
+                    }}
+                    style={{
+                      left: `${ov.xNorm * 100}%`,
+                      top: `${ov.yNorm * 100}%`,
+                      width: `${ov.widthNorm * 100}%`,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    title="Drag to position on form"
+                    className={`absolute cursor-move select-none ${
+                      isSelected
+                        ? 'ring-2 ring-[#1D4ED8] ring-offset-1'
+                        : 'ring-1 ring-dashed ring-[#64748B]/70'
+                    }`}
+                  >
+                    <img
+                      src={ov.dataUrl}
+                      alt={ov.label}
+                      draggable={false}
+                      className="block h-auto w-full pointer-events-none"
+                    />
+                    {isSelected && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPlacedOverlays((prev) => prev.filter((item) => item.id !== ov.id));
+                          setSelectedOverlayId(null);
+                        }}
+                        aria-label="Remove stamp overlay"
+                        className="absolute -top-2.5 -right-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#DC2626] text-white shadow"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             {wipeEnabled && (
               <>
                 <canvas
@@ -1034,6 +1243,80 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
           </div>
         )}
       </div>
+
+      {/* Collapsible Form Overlay Strip (Paste Pinned Photo / Signature onto Form) */}
+      {stage === 'clean' && overlayPanelOpen && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-[#EFF6FF]/60 px-4 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-[#0F172A] whitespace-nowrap">
+              {copy.formOverlay}:
+            </span>
+            {savedStamps.length === 0 ? (
+              <span className="text-[11px] text-[#475569]">
+                Clean a photo or signature first, click <strong>{copy.pinStamp}</strong>, then paste
+                it onto any form here.
+              </span>
+            ) : (
+              savedStamps.map((stamp) => (
+                <button
+                  key={stamp.id}
+                  type="button"
+                  onClick={() => handlePlaceStampOverlay(stamp)}
+                  className="inline-flex items-center gap-1.5 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                >
+                  <Plus className="h-3 w-3 text-[#1D4ED8]" />
+                  {stamp.label}
+                </button>
+              ))
+            )}
+          </div>
+
+          {selectedOverlayId && (
+            <div className="flex items-center gap-3">
+              {(() => {
+                const selected = placedOverlays.find((o) => o.id === selectedOverlayId);
+                if (!selected) return null;
+                return (
+                  <>
+                    <label className="flex items-center gap-2 text-[#334155]">
+                      <span className="whitespace-nowrap">Stamp Size</span>
+                      <input
+                        type="range"
+                        min={6}
+                        max={55}
+                        value={Math.round(selected.widthNorm * 100)}
+                        onChange={(e) => {
+                          const wNorm = Math.max(0.06, Math.min(0.55, Number(e.target.value) / 100));
+                          setPlacedOverlays((prev) =>
+                            prev.map((o) =>
+                              o.id === selectedOverlayId ? { ...o, widthNorm: wNorm } : o
+                            )
+                          );
+                        }}
+                        className="w-24 accent-[#1D4ED8]"
+                      />
+                      <span className="font-mono text-[11px] tabular-nums">
+                        {Math.round(selected.widthNorm * 100)}%
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlacedOverlays((prev) => prev.filter((o) => o.id !== selectedOverlayId));
+                        setSelectedOverlayId(null);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#DC2626] hover:underline"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Remove
+                    </button>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Collapsible Passport Studio Strip (BG Clean, Border, Face Boost, Name + DOP) */}
       {stage === 'clean' && passportPanelOpen && (

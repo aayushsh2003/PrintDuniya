@@ -7,7 +7,13 @@ export type Corners = [Point, Point, Point, Point]; // [TL, TR, BR, BL]
 
 export type FilterPreset = 'auto' | 'bw' | 'color' | 'signature' | 'original';
 
-export type AspectRatioMode = 'auto' | 'id-cr80' | 'passport-35x45' | 'a4';
+export type AspectRatioMode =
+  | 'auto'
+  | 'id-cr80'
+  | 'passport-35x45'
+  | 'visa-2x2'
+  | 'stamp-20x25'
+  | 'a4';
 
 export type AppLanguage = 'en' | 'hi';
 
@@ -61,9 +67,32 @@ export type LayoutMode =
   | 'full-page'
   | 'two-up'
   | 'grid-4up'
-  | 'passport-grid';
+  | 'passport-grid'
+  | 'labels-grid';
+
+export type PassportGridVariant = 'standard' | 'visa-2x2' | 'combo-stamp';
 
 export type DuplexPass = 'all' | 'odd' | 'even';
+
+export interface FormStampAsset {
+  id: string;
+  label: string;
+  kind: 'photo' | 'signature';
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface PlacedFormOverlay {
+  id: string;
+  stampId: string;
+  label: string;
+  dataUrl: string;
+  xNorm: number; // center x (0..1)
+  yNorm: number; // center y (0..1)
+  widthNorm: number; // width relative to base document width (0.06..0.55)
+  aspectRatio: number;
+}
 
 export interface SheetSlotItem {
   id: string;
@@ -85,6 +114,9 @@ export interface SheetSettings {
   duplicateIdPair: boolean;
   mirrorMode: boolean;
   passportCount: 4 | 6 | 8 | 12;
+  passportVariant: PassportGridVariant;
+  labelsPerPage: 12 | 24;
+  printerScalePercent: number; // 92 to 108 (100 = 1:1 exact mm)
   watermarkText: string;
   duplexPass: DuplexPass;
 }
@@ -101,4 +133,35 @@ export interface CounterSaleRecord {
   summary: string;
   total: number;
   mode: 'cash' | 'upi';
+}
+
+export interface AadhaarCardholderInfo {
+  name: string;
+  dob: string;
+  gender?: string;
+  address: string;
+  maskedAadhaar?: string;
+  qrType: 'secure' | 'xml' | 'json';
+}
+
+export interface ShopProfile {
+  shopName: string;
+  upiId: string;
+  phone?: string;
+}
+
+export interface CounterReceiptData {
+  receiptNo: string;
+  timestamp: number;
+  mode: 'cash' | 'upi' | 'estimate';
+  shopName?: string;
+  customer: {
+    name: string;
+    dob: string;
+    address: string;
+    maskedAadhaar?: string;
+  };
+  items: Array<{ name: string; qty: number; price: number }>;
+  total: number;
+  cashGiven?: number;
 }

@@ -4,6 +4,7 @@ import type {
   FilterAdjustments,
   FilterPreset,
   PassportStudioOptions,
+  PlacedFormOverlay,
   Point,
 } from '../types';
 
@@ -597,6 +598,14 @@ export function warpPerspectiveCanvas(
     }
   } else if (aspectMode === 'passport-35x45') {
     const ratio = 35 / 45;
+    outW = Math.max(32, Math.round(outH * ratio));
+  } else if (aspectMode === 'visa-2x2') {
+    // 51x51mm (2x2 inch US/International Visa photo, 1:1 square)
+    const side = Math.max(32, Math.round((outW + outH) / 2));
+    outW = side;
+    outH = side;
+  } else if (aspectMode === 'stamp-20x25') {
+    const ratio = 20 / 25;
     outW = Math.max(32, Math.round(outH * ratio));
   } else if (aspectMode === 'a4') {
     const landscape = outW >= outH;
@@ -1382,4 +1391,135 @@ export function applyPassportEnhancements(
   }
 
   return out;
+}
+
+/**
+ * Composites positioned customer Photo / Signature stamps onto a form canvas
+ * before adding to sheet or exporting.
+ */
+export async function renderFormOverlaysOnCanvas(
+  baseCanvas: HTMLCanvasElement,
+  overlays: PlacedFormOverlay[]
+): Promise<HTMLCanvasElement> {
+  if (overlays.length === 0) return baseCanvas;
+
+  const out = document.createElement('canvas');
+  out.width = baseCanvas.width;
+  out.height = baseCanvas.height;
+  const ctx = out.getContext('2d');
+  if (!ctx) return baseCanvas;
+  ctx.drawImage(baseCanvas, 0, 0);
+
+  for (const ov of overlays) {
+    const img = await new Promise<HTMLImageElement | null>((resolve) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => resolve(null);
+      el.src = ov.dataUrl;
+    });
+    if (!img) continue;
+    const drawW = Math.max(20, ov.widthNorm * out.width);
+    const drawH = drawW / Math.max(0.15, ov.aspectRatio);
+    const x = ov.xNorm * out.width - drawW / 2;
+    const y = ov.yNorm * out.height - drawH / 2;
+    ctx.drawImage(img, x, y, drawW, drawH);
+  }
+
+  return out;
+}
+
+/**
+ * Generates a crisp printable courier/parcel address label image (840x400px).
+ */
+export function renderAddressLabelDataUrl(
+  toText: string,
+  fromText: string
+): { dataUrl: string; width: number; height: number } {
+  const w = 840;
+  const h = 400;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) return { dataUrl: '', width: w, height: h };
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(10, 10, w - 20, h - 20);
+
+  // TO block (dominant top 65%)
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '700 22px sans-serif';
+  ctx.fillText('TO:', 32, 48);
+
+  const drawWrappedLines = (
+    text: string,
+    startX: number,
+    startY: number,
+    maxW: number,
+    lineHeight: number,
+    maxLines: number,
+    font: string
+  ) => {
+    ctx.font = font;
+    const rawParagraphs = text.split('\n').map((s) => s.trim()).filter(Boolean);
+    const lines: string[] = [];
+    for (const para of rawParagraphs) {
+      const words = para.split(/\s+/);
+      let current = '';
+      for (const word of words) {
+        const test = current ? `${current} ${word}` : word;
+        if (ctx.measureText(test).width > maxW && current) {
+          lines.push(current);
+          current = word;
+        } else {
+          current = test;
+        }
+      }
+      if (current) lines.push(current);
+    }
+    lines.slice(0, maxLines).forEach((line, i) => {
+      ctx.fillText(line, startX, startY + i * lineHeight, maxW);
+    });
+  };
+
+  drawWrappedLines(
+    toText || 'Recipient Name, House/Street, City, State - PIN',
+    32,
+    84,
+    w - 64,
+    34,
+    5,
+    '600 24px sans-serif'
+  );
+
+  // Divider + FROM block
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(28, 272);
+  ctx.lineTo(w - 28, 272);
+  ctx.stroke();
+
+  ctx.fillStyle = '#334155';
+  ctx.font = '700 17px sans-serif';
+  ctx.fillText('FROM:', 32, 304);
+
+  drawWrappedLines(
+    fromText || 'Sender Name & Address / Phone',
+    102,
+    304,
+    w - 132,
+    24,
+    3,
+    '500 19px sans-serif'
+  );
+
+  const dataUrl = canvas.toDataURL('image/png');
+  canvas.width = 0;
+  canvas.height = 0;
+  return { dataUrl, width: w, height: h };
 }

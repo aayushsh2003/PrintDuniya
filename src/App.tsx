@@ -11,12 +11,19 @@ import { QRBridgeModal } from './components/QRBridgeModal';
 import type {
   AppLanguage,
   CleanedDocument,
+  CounterReceiptData,
+  FormStampAsset,
   IntakeItem,
   IntakeSource,
+  LayoutMode,
   SheetSettings,
   SheetSlotItem,
 } from './types';
-import { computeSheetPages, filterPagesByDuplexPass } from './utils/exportEngine';
+import {
+  applyPrinterScale,
+  computeSheetPages,
+  filterPagesByDuplexPass,
+} from './utils/exportEngine';
 import { UI_COPY } from './utils/i18n';
 import {
   DEFAULT_ADJUSTMENTS,
@@ -51,6 +58,9 @@ const DEFAULT_SETTINGS: SheetSettings = {
   duplicateIdPair: false,
   mirrorMode: false,
   passportCount: 8,
+  passportVariant: 'standard',
+  labelsPerPage: 12,
+  printerScalePercent: 100,
   watermarkText: '',
   duplexPass: 'all',
 };
@@ -147,6 +157,9 @@ export default function App() {
   const [pdfRangeInput, setPdfRangeInput] = useState('1-4');
   const [isExtractingRange, setIsExtractingRange] = useState(false);
   const [counterOpen, setCounterOpen] = useState(false);
+  const [activePrintReceipt, setActivePrintReceipt] = useState<CounterReceiptData | null>(null);
+  const [isCalibrationPrint, setIsCalibrationPrint] = useState(false);
+  const [savedStamps, setSavedStamps] = useState<FormStampAsset[]>([]);
 
   const dirHandleRef = useRef<DirectoryPickerHandle | null>(null);
   const seenFolderKeysRef = useRef<Set<string>>(new Set());
@@ -169,6 +182,48 @@ export default function App() {
       setToast((cur) => (cur === message ? null : cur));
     }, 3200);
   }, []);
+
+  const handlePrintReceipt = useCallback((receipt: CounterReceiptData) => {
+    setIsCalibrationPrint(false);
+    setActivePrintReceipt(receipt);
+    const cleanup = () => setActivePrintReceipt(null);
+    window.addEventListener('afterprint', cleanup, { once: true });
+    requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        window.print();
+      }, 60);
+    });
+  }, []);
+
+  const handlePrintCalibration = useCallback(() => {
+    setActivePrintReceipt(null);
+    setIsCalibrationPrint(true);
+    const cleanup = () => setIsCalibrationPrint(false);
+    window.addEventListener('afterprint', cleanup, { once: true });
+    requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        window.print();
+      }, 60);
+    });
+  }, []);
+
+  const handleSaveStamp = useCallback(
+    (stamp: FormStampAsset) => {
+      setSavedStamps((prev) => [stamp, ...prev].slice(0, 8));
+      showToast(`Pinned "${stamp.label}" — open any Form & click Form Overlay to paste`);
+    },
+    [showToast]
+  );
+
+  const handleAddGeneratedSheetItem = useCallback(
+    (item: SheetSlotItem, targetLayout?: LayoutMode) => {
+      setSheetItems((prev) => [...prev, item]);
+      if (targetLayout) {
+        setSheetSettings((s) => ({ ...s, layoutMode: targetLayout }));
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     try {
@@ -874,9 +929,12 @@ export default function App() {
 
   const computedPrintPages = useMemo(
     () =>
-      filterPagesByDuplexPass(
-        computeSheetPages(sheetItems, sheetSettings),
-        sheetSettings.duplexPass
+      applyPrinterScale(
+        filterPagesByDuplexPass(
+          computeSheetPages(sheetItems, sheetSettings),
+          sheetSettings.duplexPass
+        ),
+        sheetSettings.printerScalePercent
       ),
     [sheetItems, sheetSettings]
   );
@@ -1157,6 +1215,8 @@ export default function App() {
                 activeItem={activeIntakeItem}
                 language={language}
                 actionSignal={actionSignal}
+                savedStamps={savedStamps}
+                onSaveStamp={handleSaveStamp}
                 onAddToSheet={handleAddToSheet}
                 onOpenFolder={handleOpenFolder}
                 onLoadSample={handleLoadSample}
@@ -1170,6 +1230,8 @@ export default function App() {
                 onUpdateSettings={(patch) =>
                   setSheetSettings((prev) => ({ ...prev, ...patch }))
                 }
+                onAddGeneratedSheetItem={handleAddGeneratedSheetItem}
+                onPrintCalibration={handlePrintCalibration}
                 onSwapFirstTwo={() =>
                   setSheetItems((prev) =>
                     prev.length >= 2 ? [prev[1], prev[0], ...prev.slice(2)] : prev
@@ -1193,6 +1255,8 @@ export default function App() {
               fullWidth
               language={language}
               onUpdateSettings={(patch) => setSheetSettings((prev) => ({ ...prev, ...patch }))}
+              onAddGeneratedSheetItem={handleAddGeneratedSheetItem}
+              onPrintCalibration={handlePrintCalibration}
               onSwapFirstTwo={() =>
                 setSheetItems((prev) =>
                   prev.length >= 2 ? [prev[1], prev[0], ...prev.slice(2)] : prev
@@ -1390,6 +1454,7 @@ export default function App() {
           isOpen={counterOpen}
           language={language}
           onClose={() => setCounterOpen(false)}
+          onPrintReceipt={handlePrintReceipt}
           onNotify={showToast}
         />
 
@@ -1405,69 +1470,206 @@ export default function App() {
 
       {/* Exact Millimeter Print-Only Root */}
       <div className="print-only-root hidden">
-        {computedPrintPages.map((page) => (
+        {isCalibrationPrint ? (
           <div
-            key={page.pageIndex}
-            className="print-sheet-page relative overflow-hidden bg-white"
-            style={{
-              width: `${page.widthMm}mm`,
-              height: `${page.heightMm}mm`,
-            }}
+            className="print-sheet-page bg-white text-[#0F172A]"
+            style={{ width: '210mm', height: '297mm', padding: '20mm', fontFamily: 'sans-serif' }}
           >
-            {page.placements.map((placed, idx) => (
+            <h2 style={{ fontSize: '14pt', fontWeight: 700 }}>
+              PrintDuniya — 85.6 mm Printer Scale Calibration
+            </h2>
+            <p style={{ fontSize: '9.5pt', color: '#475569', marginTop: '4mm' }}>
+              Print at 100% / Actual Size. Measure the box width below with a ruler and enter that mm
+              in Sheet &rarr; Calibrate mm.
+            </p>
+            <div
+              style={{
+                marginTop: '12mm',
+                width: '85.6mm',
+                height: '54mm',
+                border: '0.5mm solid #0F172A',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                textAlign: 'center',
+              }}
+            >
+              <div style={{ fontSize: '11pt', fontWeight: 700 }}>85.6 mm × 54.0 mm</div>
+              <div style={{ fontSize: '8.5pt', color: '#475569', marginTop: '2mm' }}>
+                CR80 ID Card Standard Width Box
+              </div>
+            </div>
+          </div>
+        ) : activePrintReceipt ? (
+          <div
+            className="print-sheet-page bg-white text-[#0F172A]"
+            style={{ width: '148mm', padding: '10mm', fontFamily: 'sans-serif' }}
+          >
+            <div style={{ borderBottom: '1px solid #CBD5E1', paddingBottom: '6px' }}>
+              <div style={{ fontSize: '15pt', fontWeight: 800 }}>
+                {activePrintReceipt.shopName
+                  ? `${activePrintReceipt.shopName} — Receipt`
+                  : 'PrintDuniya — Counter Receipt'}
+              </div>
+              <div style={{ fontSize: '9pt', color: '#475569', marginTop: '2px' }}>
+                Receipt #{activePrintReceipt.receiptNo} ·{' '}
+                {new Date(activePrintReceipt.timestamp).toLocaleString()} ·{' '}
+                {activePrintReceipt.mode.toUpperCase()}
+              </div>
+            </div>
+
+            {(activePrintReceipt.customer.name ||
+              activePrintReceipt.customer.dob ||
+              activePrintReceipt.customer.address) && (
               <div
-                key={`${placed.item.id}-print-${idx}`}
                 style={{
-                  position: 'absolute',
-                  left: `${placed.xMm}mm`,
-                  top: `${placed.yMm}mm`,
-                  width: `${placed.wMm}mm`,
-                  height: `${placed.hMm}mm`,
-                  border: sheetSettings.showCutGuides ? '0.25mm dashed #94A3B8' : 'none',
-                  overflow: 'hidden',
+                  marginTop: '10px',
+                  padding: '8px',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '6px',
+                  fontSize: '9.5pt',
+                  lineHeight: 1.45,
                 }}
               >
-                <img
-                  src={placed.item.dataUrl}
-                  alt={placed.item.name}
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'fill',
-                    display: 'block',
-                    transform: sheetSettings.mirrorMode ? 'scaleX(-1)' : undefined,
-                  }}
-                />
-                {sheetSettings.watermarkText.trim() && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      pointerEvents: 'none',
-                    }}
-                  >
-                    <span
-                      style={{
-                        transform: 'rotate(-24deg)',
-                        fontSize: '11pt',
-                        fontWeight: 800,
-                        letterSpacing: '0.08em',
-                        textTransform: 'uppercase',
-                        color: 'rgba(15, 23, 42, 0.28)',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {sheetSettings.watermarkText}
+                {activePrintReceipt.customer.name && (
+                  <div>
+                    <strong>Customer:</strong> {activePrintReceipt.customer.name}
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: '16px' }}>
+                  {activePrintReceipt.customer.dob && (
+                    <span>
+                      <strong>DOB:</strong> {activePrintReceipt.customer.dob}
                     </span>
+                  )}
+                  {activePrintReceipt.customer.maskedAadhaar && (
+                    <span>
+                      <strong>Aadhaar:</strong> {activePrintReceipt.customer.maskedAadhaar}
+                    </span>
+                  )}
+                </div>
+                {activePrintReceipt.customer.address && (
+                  <div style={{ marginTop: '2px' }}>
+                    <strong>Address:</strong> {activePrintReceipt.customer.address}
                   </div>
                 )}
               </div>
-            ))}
+            )}
+
+            <table
+              style={{
+                width: '100%',
+                borderCollapse: 'collapse',
+                marginTop: '12px',
+                fontSize: '10pt',
+              }}
+            >
+              <thead>
+                <tr style={{ borderBottom: '1px solid #0F172A', textAlign: 'left' }}>
+                  <th style={{ padding: '5px 0' }}>Service</th>
+                  <th style={{ padding: '5px 0', textAlign: 'center' }}>Qty</th>
+                  <th style={{ padding: '5px 0', textAlign: 'right' }}>Amount (₹)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activePrintReceipt.items.map((item, idx) => (
+                  <tr key={idx} style={{ borderBottom: '1px solid #E2E8F0' }}>
+                    <td style={{ padding: '5px 0' }}>{item.name}</td>
+                    <td style={{ padding: '5px 0', textAlign: 'center' }}>{item.qty}</td>
+                    <td style={{ padding: '5px 0', textAlign: 'right' }}>
+                      ₹{item.qty * item.price}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div
+              style={{
+                marginTop: '10px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: '12pt',
+                fontWeight: 800,
+              }}
+            >
+              <span>Total</span>
+              <span>₹{activePrintReceipt.total}</span>
+            </div>
+
+            {typeof activePrintReceipt.cashGiven === 'number' && activePrintReceipt.cashGiven > 0 && (
+              <div style={{ fontSize: '9.5pt', color: '#475569', marginTop: '4px' }}>
+                Cash Given: ₹{activePrintReceipt.cashGiven} · Change Returned: ₹
+                {activePrintReceipt.cashGiven - activePrintReceipt.total}
+              </div>
+            )}
           </div>
-        ))}
+        ) : (
+          computedPrintPages.map((page) => (
+            <div
+              key={page.pageIndex}
+              className="print-sheet-page relative overflow-hidden bg-white"
+              style={{
+                width: `${page.widthMm}mm`,
+                height: `${page.heightMm}mm`,
+              }}
+            >
+              {page.placements.map((placed, idx) => (
+                <div
+                  key={`${placed.item.id}-print-${idx}`}
+                  style={{
+                    position: 'absolute',
+                    left: `${placed.xMm}mm`,
+                    top: `${placed.yMm}mm`,
+                    width: `${placed.wMm}mm`,
+                    height: `${placed.hMm}mm`,
+                    border: sheetSettings.showCutGuides ? '0.25mm dashed #94A3B8' : 'none',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <img
+                    src={placed.item.dataUrl}
+                    alt={placed.item.name}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'fill',
+                      display: 'block',
+                      transform: sheetSettings.mirrorMode ? 'scaleX(-1)' : undefined,
+                    }}
+                  />
+                  {sheetSettings.watermarkText.trim() && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      <span
+                        style={{
+                          transform: 'rotate(-24deg)',
+                          fontSize: '11pt',
+                          fontWeight: 800,
+                          letterSpacing: '0.08em',
+                          textTransform: 'uppercase',
+                          color: 'rgba(15, 23, 42, 0.28)',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {sheetSettings.watermarkText}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ))
+        )}
       </div>
     </>
   );

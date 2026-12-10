@@ -173,10 +173,94 @@ export function computeSheetPages(
   }
 
   if (settings.layoutMode === 'passport-grid') {
-    // Standard 35x45mm Passport Photo grid:
-    // - 4x6" Photo paper: 2x2 (4-Up) or 2x3 (6-Up)
-    // - A4 / Letter: 4x2 (8-Up) or 4x3 (12-Up)
     const isPhoto4x6 = settings.paperSize === 'PHOTO_4X6';
+    const variant = settings.passportVariant || 'standard';
+
+    if (variant === 'combo-stamp') {
+      // Combo sheet: Passport photos (35x45mm) using items[0] + Stamp photos (20x25mm) using items[1] || items[0]
+      const primaryItem = items[0];
+      const stampItem = items[1] || items[0];
+      const passCols = isPhoto4x6 ? 2 : 4;
+      const passRows = 2;
+      const passW = 35;
+      const passH = 45;
+      const passGap = isPhoto4x6 ? 4 : Math.min(8, Math.max(4, settings.gapMm * 0.45));
+
+      const stampCols = 4;
+      const stampRows = isPhoto4x6 ? 1 : 2;
+      const stampW = 20;
+      const stampH = 25;
+      const stampGapX = isPhoto4x6 ? 3 : 8;
+      const stampGapY = 4;
+      const sectionGap = isPhoto4x6 ? 7 : 10;
+
+      const passGridW = passCols * passW + (passCols - 1) * passGap;
+      const passGridH = passRows * passH + (passRows - 1) * passGap;
+      const stampGridW = stampCols * stampW + (stampCols - 1) * stampGapX;
+      const stampGridH = stampRows * stampH + (stampRows - 1) * stampGapY;
+      const totalH = passGridH + sectionGap + stampGridH;
+
+      const startY = Math.max(3, (heightMm - totalH) / 2);
+      const passStartX = Math.max(2, (widthMm - passGridW) / 2);
+      const stampStartX = Math.max(2, (widthMm - stampGridW) / 2);
+
+      const placements: PlacedItem[] = [];
+      for (let r = 0; r < passRows; r++) {
+        for (let c = 0; c < passCols; c++) {
+          placements.push({
+            item: primaryItem,
+            xMm: passStartX + c * (passW + passGap),
+            yMm: startY + r * (passH + passGap),
+            wMm: passW,
+            hMm: passH,
+          });
+        }
+      }
+      const stampStartY = startY + passGridH + sectionGap;
+      for (let r = 0; r < stampRows; r++) {
+        for (let c = 0; c < stampCols; c++) {
+          placements.push({
+            item: stampItem,
+            xMm: stampStartX + c * (stampW + stampGapX),
+            yMm: stampStartY + r * (stampH + stampGapY),
+            wMm: stampW,
+            hMm: stampH,
+          });
+        }
+      }
+      return [{ pageIndex: 0, widthMm, heightMm, placements }];
+    }
+
+    if (variant === 'visa-2x2') {
+      // 2x2 inch (51x51mm) International / US Visa grid
+      const cols = isPhoto4x6 ? 2 : 3;
+      const rows = isPhoto4x6 ? 2 : settings.passportCount >= 12 ? 3 : 2;
+      const totalSlots = cols * rows;
+      const gap = isPhoto4x6 ? 1.6 : Math.min(10, Math.max(4, settings.gapMm * 0.5));
+      const photoW = isPhoto4x6 ? Math.min(50.8, (widthMm - 3 - gap) / 2) : 51;
+      const photoH = photoW;
+      const gridW = cols * photoW + (cols - 1) * gap;
+      const gridH = rows * photoH + (rows - 1) * gap;
+      const startX = Math.max(1.5, (widthMm - gridW) / 2);
+      const startY = Math.max(2, (heightMm - gridH) / 2);
+
+      const placements: PlacedItem[] = [];
+      for (let slot = 0; slot < totalSlots; slot++) {
+        const sourceItem = items[slot % items.length];
+        const c = slot % cols;
+        const r = Math.floor(slot / cols);
+        placements.push({
+          item: sourceItem,
+          xMm: startX + c * (photoW + gap),
+          yMm: startY + r * (photoH + gap),
+          wMm: photoW,
+          hMm: photoH,
+        });
+      }
+      return [{ pageIndex: 0, widthMm, heightMm, placements }];
+    }
+
+    // Standard 35x45mm Passport Photo grid
     const cols = isPhoto4x6 ? 2 : 4;
     const rows = isPhoto4x6
       ? settings.passportCount >= 6
@@ -210,6 +294,48 @@ export function computeSheetPages(
       });
     }
     return [{ pageIndex: 0, widthMm, heightMm, placements }];
+  }
+
+  if (settings.layoutMode === 'labels-grid') {
+    // Courier / Parcel address sticker sheet: 12-Up (2x6) or 24-Up (3x8) on A4/Letter
+    const isPhoto4x6 = settings.paperSize === 'PHOTO_4X6';
+    const is24 = settings.labelsPerPage === 24;
+    const cols = isPhoto4x6 ? 2 : is24 ? 3 : 2;
+    const rows = isPhoto4x6 ? (is24 ? 4 : 3) : is24 ? 8 : 6;
+    const totalSlots = cols * rows;
+    const colGap = Math.max(3, Math.min(8, settings.gapMm * 0.4));
+    const rowGap = Math.max(3, Math.min(8, settings.gapMm * 0.35));
+    const cellW = (usableW - colGap * (cols - 1)) / cols;
+    const cellH = (usableH - rowGap * (rows - 1)) / rows;
+
+    const pageCount = Math.max(1, Math.ceil(items.length / totalSlots));
+    const pages: ComputedPage[] = [];
+
+    for (let p = 0; p < pageCount; p++) {
+      const placements: PlacedItem[] = [];
+      const startIdx = p * totalSlots;
+      for (let slot = 0; slot < totalSlots; slot++) {
+        const sourceItem =
+          items.length <= totalSlots
+            ? items[slot % items.length]
+            : items[startIdx + slot];
+        if (!sourceItem) break;
+        const c = slot % cols;
+        const r = Math.floor(slot / cols);
+        const { wMm, hMm } = fitInsideBox(sourceItem.width / sourceItem.height, cellW, cellH);
+        const cellX = marginMm + c * (cellW + colGap);
+        const cellY = marginMm + r * (cellH + rowGap);
+        placements.push({
+          item: sourceItem,
+          xMm: cellX + (cellW - wMm) / 2,
+          yMm: cellY + (cellH - hMm) / 2,
+          wMm,
+          hMm,
+        });
+      }
+      pages.push({ pageIndex: p, widthMm, heightMm, placements });
+    }
+    return pages;
   }
 
   if (settings.layoutMode === 'multi-id-8') {
@@ -268,6 +394,29 @@ export function computeSheetPages(
   return pages;
 }
 
+export function applyPrinterScale(
+  pages: ComputedPage[],
+  printerScalePercent = 100
+): ComputedPage[] {
+  const safePercent = Math.max(92, Math.min(108, printerScalePercent || 100));
+  if (Math.abs(safePercent - 100) < 0.05) return pages;
+  const factor = safePercent / 100;
+  return pages.map((page) => {
+    const cx = page.widthMm / 2;
+    const cy = page.heightMm / 2;
+    return {
+      ...page,
+      placements: page.placements.map((p) => ({
+        ...p,
+        xMm: cx + (p.xMm - cx) * factor,
+        yMm: cy + (p.yMm - cy) * factor,
+        wMm: p.wMm * factor,
+        hMm: p.hMm * factor,
+      })),
+    };
+  });
+}
+
 export function filterPagesByDuplexPass(
   pages: ComputedPage[],
   duplexPass: DuplexPass = 'all'
@@ -296,35 +445,41 @@ function mmToDocxPx(mm: number): number {
 async function transformDataUrlForExport(
   dataUrl: string,
   mirrorMode: boolean,
-  watermarkText: string
+  watermarkText: string,
+  maxDim?: number,
+  jpegQuality = 0.92
 ): Promise<string> {
   const wm = watermarkText.trim();
-  if (!mirrorMode && !wm) return dataUrl;
+  if (!mirrorMode && !wm && !maxDim) return dataUrl;
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
     el.onerror = () => reject(new Error('Failed to load image for export'));
     el.src = dataUrl;
   });
+  const scale = maxDim ? Math.min(1, maxDim / Math.max(img.width, img.height)) : 1;
   const canvas = document.createElement('canvas');
-  canvas.width = img.width;
-  canvas.height = img.height;
-  const ctx = canvas.getContext('2d');
+  canvas.width = Math.max(40, Math.round(img.width * scale));
+  canvas.height = Math.max(40, Math.round(img.height * scale));
+  const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) return dataUrl;
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   ctx.save();
   if (mirrorMode) {
     ctx.translate(canvas.width, 0);
     ctx.scale(-1, 1);
   }
-  ctx.drawImage(img, 0, 0);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
   ctx.restore();
 
   if (wm) {
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate(-Math.PI / 6.5);
-    const fontSize = Math.max(14, Math.round(Math.min(canvas.width, canvas.height) * 0.085));
+    const fontSize = Math.max(12, Math.round(Math.min(canvas.width, canvas.height) * 0.085));
     ctx.font = `700 ${fontSize}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -336,7 +491,7 @@ async function transformDataUrlForExport(
     ctx.restore();
   }
 
-  const out = canvas.toDataURL('image/jpeg', 0.92);
+  const out = canvas.toDataURL('image/jpeg', jpegQuality);
   canvas.width = 0;
   canvas.height = 0;
   return out;
@@ -345,28 +500,26 @@ async function transformDataUrlForExport(
 async function resolveExportItems(
   items: SheetSlotItem[],
   mirrorMode: boolean,
-  watermarkText: string
+  watermarkText: string,
+  maxDim?: number,
+  jpegQuality = 0.92
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   for (const item of items) {
     if (map.has(item.id)) continue;
-    map.set(item.id, await transformDataUrlForExport(item.dataUrl, mirrorMode, watermarkText));
+    map.set(
+      item.id,
+      await transformDataUrlForExport(item.dataUrl, mirrorMode, watermarkText, maxDim, jpegQuality)
+    );
   }
   return map;
 }
 
-export async function exportToPdf(
-  items: SheetSlotItem[],
+function buildJsPdfDocument(
+  pages: ComputedPage[],
   settings: SheetSettings,
-  fileName = 'PrintDuniya_Sheet.pdf'
-): Promise<void> {
-  const allPages = computeSheetPages(items, settings);
-  const pages = filterPagesByDuplexPass(allPages, settings.duplexPass);
-  const dataUrlMap = await resolveExportItems(
-    items,
-    Boolean(settings.mirrorMode),
-    settings.watermarkText || ''
-  );
+  dataUrlMap: Map<string, string>
+): jsPDF {
   const format: 'a4' | 'letter' | [number, number] =
     settings.paperSize === 'A4'
       ? 'a4'
@@ -407,6 +560,124 @@ export async function exportToPdf(
     }
   });
 
+  return doc;
+}
+
+export async function exportToPdf(
+  items: SheetSlotItem[],
+  settings: SheetSettings,
+  fileName = 'PrintDuniya_Sheet.pdf',
+  targetMaxKb?: number
+): Promise<{ actualKb: number }> {
+  const allPages = computeSheetPages(items, settings);
+  const filteredPages = filterPagesByDuplexPass(allPages, settings.duplexPass);
+  const pages = applyPrinterScale(filteredPages, settings.printerScalePercent);
+
+  if (!targetMaxKb || targetMaxKb <= 0) {
+    const dataUrlMap = await resolveExportItems(
+      items,
+      Boolean(settings.mirrorMode),
+      settings.watermarkText || ''
+    );
+    const doc = buildJsPdfDocument(pages, settings, dataUrlMap);
+    const bytes = doc.output('arraybuffer').byteLength;
+    doc.save(fileName);
+    return { actualKb: Math.max(1, Math.round(bytes / 1024)) };
+  }
+
+  const maxBytes = Math.max(40, targetMaxKb) * 1024;
+  const presets: Array<{ maxDim: number; quality: number }> = [
+    { maxDim: 1650, quality: 0.78 },
+    { maxDim: 1200, quality: 0.62 },
+    { maxDim: 900, quality: 0.46 },
+    { maxDim: 680, quality: 0.34 },
+    { maxDim: 500, quality: 0.24 },
+  ];
+
+  let finalDoc: jsPDF | null = null;
+  let finalBytes = 0;
+
+  for (const step of presets) {
+    const dataUrlMap = await resolveExportItems(
+      items,
+      Boolean(settings.mirrorMode),
+      settings.watermarkText || '',
+      step.maxDim,
+      step.quality
+    );
+    const candidate = buildJsPdfDocument(pages, settings, dataUrlMap);
+    const bytes = candidate.output('arraybuffer').byteLength;
+    finalDoc = candidate;
+    finalBytes = bytes;
+    if (bytes <= maxBytes) break;
+  }
+
+  if (finalDoc) {
+    finalDoc.save(fileName);
+  }
+  return { actualKb: Math.max(1, Math.round(finalBytes / 1024)) };
+}
+
+export function exportCalibrationRulerPdf(
+  fileName = 'PrintDuniya_85.6mm_Calibration.pdf'
+): void {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  doc.setFontSize(14);
+  doc.text('PrintDuniya — Printer Size Calibration Card', 20, 24);
+  doc.setFontSize(10);
+  doc.text(
+    '1. Print this sheet at 100% / Actual Size (no fit-to-page).',
+    20,
+    33
+  );
+  doc.text(
+    '2. Measure the outer box width below with a ruler (ideal CR80 ID width = 85.6 mm).',
+    20,
+    39
+  );
+  doc.text(
+    '3. Enter your measured mm inside PrintDuniya -> Sheet -> Calibrate mm.',
+    20,
+    45
+  );
+
+  const boxX = 62.2;
+  const boxY = 64;
+  const boxW = 85.6;
+  const boxH = 54;
+
+  doc.setDrawColor(15, 23, 42);
+  doc.setLineWidth(0.5);
+  doc.rect(boxX, boxY, boxW, boxH);
+
+  // Millimeter ruler ticks along top and bottom edge
+  for (let mm = 0; mm <= 85; mm += 1) {
+    const isMajor = mm % 10 === 0;
+    const isMid = mm % 5 === 0;
+    const tickH = isMajor ? 5 : isMid ? 3.2 : 1.8;
+    doc.setLineWidth(isMajor ? 0.35 : 0.2);
+    doc.line(boxX + mm, boxY, boxX + mm, boxY + tickH);
+    if (isMajor) {
+      doc.setFontSize(7);
+      doc.text(`${mm}`, boxX + mm, boxY + 9, { align: 'center' });
+    }
+  }
+
+  doc.setFontSize(11);
+  doc.text('EXACT 85.6 mm × 54.0 mm (CR80 ID CARD)', boxX + boxW / 2, boxY + 30, {
+    align: 'center',
+  });
+  doc.setFontSize(8);
+  doc.text('PrintDuniya Offline Calibration Bar', boxX + boxW / 2, boxY + 37, {
+    align: 'center',
+  });
+
   doc.save(fileName);
 }
 
@@ -438,14 +709,23 @@ export async function exportToDocx(
       (settings.layoutMode === 'id-stack' && settings.duplicateIdPair) ||
       settings.layoutMode === 'multi-id-8' ||
       settings.layoutMode === 'grid-4up' ||
-      settings.layoutMode === 'passport-grid';
+      settings.layoutMode === 'passport-grid' ||
+      settings.layoutMode === 'labels-grid';
 
     if (useGridTable) {
       const colCount =
         settings.layoutMode === 'passport-grid'
           ? settings.paperSize === 'PHOTO_4X6'
             ? 2
+            : settings.passportVariant === 'visa-2x2'
+            ? 3
             : 4
+          : settings.layoutMode === 'labels-grid'
+          ? settings.paperSize === 'PHOTO_4X6'
+            ? 2
+            : settings.labelsPerPage === 24
+            ? 3
+            : 2
           : 2;
       const rowsData: PlacedItem[][] = [];
       const sorted = [...page.placements].sort((a, b) => a.yMm - b.yMm || a.xMm - b.xMm);

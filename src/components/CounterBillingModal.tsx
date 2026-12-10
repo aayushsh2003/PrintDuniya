@@ -1,16 +1,40 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, Copy, Minus, Plus, QrCode, Settings2, Trash2, X } from 'lucide-react';
-import type { AppLanguage, CounterSaleRecord, CounterServiceItem } from '../types';
+import QRCode from 'qrcode';
+import {
+  Banknote,
+  Camera,
+  Copy,
+  Download,
+  Minus,
+  Plus,
+  Printer,
+  QrCode,
+  Settings2,
+  Store,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  AadhaarCardholderInfo,
+  AppLanguage,
+  CounterReceiptData,
+  CounterSaleRecord,
+  CounterServiceItem,
+  ShopProfile,
+} from '../types';
+import { AadhaarQrScannerModal } from './AadhaarQrScannerModal';
 
 interface CounterBillingModalProps {
   isOpen: boolean;
   language?: AppLanguage;
   onClose: () => void;
+  onPrintReceipt: (receipt: CounterReceiptData) => void;
   onNotify: (msg: string) => void;
 }
 
 const RATES_STORAGE_KEY = 'printduniya_counter_rates_v1';
 const REGISTER_STORAGE_KEY = 'printduniya_counter_sales_v1';
+const SHOP_PROFILE_STORAGE_KEY = 'printduniya_shop_profile_v1';
 
 const DEFAULT_SERVICES: CounterServiceItem[] = [
   { id: 'bw', name: 'B&W Print', price: 2 },
@@ -49,17 +73,43 @@ function loadTodaySales(): CounterSaleRecord[] {
   }
 }
 
+function loadShopProfile(): ShopProfile {
+  try {
+    const raw = localStorage.getItem(SHOP_PROFILE_STORAGE_KEY);
+    if (!raw) return { shopName: '', upiId: '', phone: '' };
+    const parsed = JSON.parse(raw) as Partial<ShopProfile>;
+    return {
+      shopName: parsed.shopName || '',
+      upiId: parsed.upiId || '',
+      phone: parsed.phone || '',
+    };
+  } catch {
+    return { shopName: '', upiId: '', phone: '' };
+  }
+}
+
 export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
   isOpen,
   language = 'en',
   onClose,
+  onPrintReceipt,
   onNotify,
 }) => {
   const [services, setServices] = useState<CounterServiceItem[]>(loadRates);
   const [sales, setSales] = useState<CounterSaleRecord[]>(loadTodaySales);
+  const [shopProfile, setShopProfile] = useState<ShopProfile>(loadShopProfile);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [cashGiven, setCashGiven] = useState<string>('');
   const [editingRates, setEditingRates] = useState(false);
+  const [editingShop, setEditingShop] = useState(false);
+  const [upiQrUrl, setUpiQrUrl] = useState('');
+
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [customerName, setCustomerName] = useState('');
+  const [customerDob, setCustomerDob] = useState('');
+  const [customerAddress, setCustomerAddress] = useState('');
+  const [customerMaskedUid, setCustomerMaskedUid] = useState('');
+  const [lastReceipt, setLastReceipt] = useState<CounterReceiptData | null>(null);
 
   useEffect(() => {
     try {
@@ -77,6 +127,14 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
     }
   }, [sales]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHOP_PROFILE_STORAGE_KEY, JSON.stringify(shopProfile));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [shopProfile]);
+
   const billItems = useMemo(
     () =>
       services
@@ -92,6 +150,33 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
     () => billItems.reduce((sum, item) => sum + item.price * item.qty, 0),
     [billItems]
   );
+
+  useEffect(() => {
+    const upi = shopProfile.upiId.trim();
+    if (!isOpen || billTotal <= 0 || !upi) {
+      setUpiQrUrl('');
+      return;
+    }
+    const payeeName = shopProfile.shopName.trim() || 'PrintDuniya Shop';
+    const upiUri = `upi://pay?pa=${encodeURIComponent(upi)}&pn=${encodeURIComponent(
+      payeeName
+    )}&am=${billTotal.toFixed(2)}&cu=INR`;
+    let cancelled = false;
+    QRCode.toDataURL(upiUri, {
+      width: 128,
+      margin: 1,
+      color: { dark: '#0F172A', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (!cancelled) setUpiQrUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setUpiQrUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, billTotal, shopProfile.upiId, shopProfile.shopName]);
 
   const paidNum = Number(cashGiven) || 0;
   const changeToReturn = paidNum > 0 ? paidNum - billTotal : 0;
@@ -120,9 +205,49 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
     });
   };
 
+  const handleAadhaarDetected = (info: AadhaarCardholderInfo) => {
+    setCustomerName(info.name);
+    setCustomerDob(info.dob);
+    setCustomerAddress(info.address);
+    setCustomerMaskedUid(info.maskedAadhaar || '');
+    setScannerOpen(false);
+    onNotify(
+      language === 'hi'
+        ? `आधार QR स्कैन पूरा: ${info.name}`
+        : `Extracted Aadhaar details: ${info.name}`
+    );
+  };
+
+  const clearCustomerInfo = () => {
+    setCustomerName('');
+    setCustomerDob('');
+    setCustomerAddress('');
+    setCustomerMaskedUid('');
+  };
+
+  const buildCurrentReceipt = (mode: 'cash' | 'upi' | 'estimate'): CounterReceiptData => ({
+    receiptNo: `PD-${Date.now().toString().slice(-6)}`,
+    timestamp: Date.now(),
+    mode,
+    shopName: shopProfile.shopName.trim() || undefined,
+    customer: {
+      name: customerName.trim(),
+      dob: customerDob.trim(),
+      address: customerAddress.trim(),
+      maskedAadhaar: customerMaskedUid.trim() || undefined,
+    },
+    items: billItems.map((i) => ({ name: i.name, qty: i.qty, price: i.price })),
+    total: billTotal,
+    cashGiven: paidNum > 0 ? paidNum : undefined,
+  });
+
   const recordSale = (mode: 'cash' | 'upi') => {
     if (billTotal <= 0) return;
-    const summary = billItems.map((i) => `${i.name} ×${i.qty}`).join(', ');
+    const receipt = buildCurrentReceipt(mode);
+    const itemsSummary = billItems.map((i) => `${i.name} ×${i.qty}`).join(', ');
+    const summary = customerName.trim()
+      ? `${customerName.trim()} · ${itemsSummary}`
+      : itemsSummary;
     const record: CounterSaleRecord = {
       id: `sale_${Date.now()}`,
       timestamp: Date.now(),
@@ -131,8 +256,10 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
       mode,
     };
     setSales((prev) => [record, ...prev]);
+    setLastReceipt(receipt);
     setCart({});
     setCashGiven('');
+    clearCustomerInfo();
     onNotify(
       language === 'hi'
         ? `₹${billTotal} (${mode.toUpperCase()}) रजिस्टर में दर्ज`
@@ -141,18 +268,32 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
   };
 
   const copyBillSlip = async () => {
-    if (billTotal <= 0) return;
+    const active = billTotal > 0 ? buildCurrentReceipt('estimate') : lastReceipt;
+    if (!active || active.total <= 0) return;
     const lines = [
-      'PrintDuniya Counter Slip',
-      ...billItems.map((i) => `${i.name} x${i.qty} = Rs.${i.price * i.qty}`),
-      `Total: Rs.${billTotal}`,
-    ];
+      `PrintDuniya Receipt #${active.receiptNo}`,
+      active.customer.name
+        ? `Customer: ${active.customer.name}${
+            active.customer.dob ? ` (DOB: ${active.customer.dob})` : ''
+          }`
+        : '',
+      active.customer.maskedAadhaar ? `Aadhaar: ${active.customer.maskedAadhaar}` : '',
+      active.customer.address ? `Address: ${active.customer.address}` : '',
+      ...active.items.map((i) => `${i.name} x${i.qty} = Rs.${i.price * i.qty}`),
+      `Total: Rs.${active.total}`,
+    ].filter(Boolean);
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
-      onNotify('Copied bill slip to clipboard');
+      onNotify('Copied bill receipt to clipboard');
     } catch {
       onNotify('Could not copy slip');
     }
+  };
+
+  const triggerPrintReceipt = () => {
+    const target = billTotal > 0 ? buildCurrentReceipt('estimate') : lastReceipt;
+    if (!target || target.total <= 0) return;
+    onPrintReceipt(target);
   };
 
   return (
@@ -171,7 +312,20 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
               {todayTotals.upi})
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setEditingShop((s) => !s)}
+              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium ${
+                editingShop || shopProfile.upiId.trim()
+                  ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                  : 'border-[#E2E8F0] text-[#334155] hover:bg-[#F8FAFC]'
+              }`}
+              title="Set Shop Name & UPI ID for instant payment QR"
+            >
+              <Store className="h-3.5 w-3.5" />
+              Shop / UPI
+            </button>
             <button
               type="button"
               onClick={() => setEditingRates((e) => !e)}
@@ -194,6 +348,25 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
             </button>
           </div>
         </div>
+
+        {editingShop && (
+          <div className="grid grid-cols-1 gap-2 border-b border-[#E2E8F0] bg-[#EFF6FF]/60 px-5 py-2.5 text-xs sm:grid-cols-2">
+            <input
+              type="text"
+              placeholder="Shop Name (on printed receipt)"
+              value={shopProfile.shopName}
+              onChange={(e) => setShopProfile((p) => ({ ...p, shopName: e.target.value }))}
+              className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+            />
+            <input
+              type="text"
+              placeholder="Shop UPI ID (e.g. 98xxxxxxxx@ybl)"
+              value={shopProfile.upiId}
+              onChange={(e) => setShopProfile((p) => ({ ...p, upiId: e.target.value }))}
+              className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+            />
+          </div>
+        )}
 
         <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-2">
           {/* Left: Service Rate Buttons */}
@@ -264,9 +437,68 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
             </div>
           </div>
 
-          {/* Right: Current Bill & Today's Register */}
+          {/* Right: Customer Aadhaar Scan, Current Bill & Today's Register */}
           <div className="flex flex-col justify-between p-4">
             <div>
+              {/* Customer Receipt Info + Offline Aadhaar QR Scan */}
+              <div className="mb-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[#475569]">
+                    {language === 'hi' ? 'ग्राहक विवरण (रसीद)' : 'Customer Info (Receipt)'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {(customerName || customerDob || customerAddress) && (
+                      <button
+                        type="button"
+                        onClick={clearCustomerInfo}
+                        className="text-[11px] font-medium text-[#64748B] hover:text-[#DC2626]"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setScannerOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E40AF]"
+                    >
+                      <Camera className="h-3 w-3" />
+                      {language === 'hi' ? 'आधार QR स्कैन' : 'Scan Aadhaar QR'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    placeholder={language === 'hi' ? 'ग्राहक का नाम' : 'Cardholder Name'}
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className="sm:col-span-2 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    placeholder="DOB (DD/MM/YYYY)"
+                    value={customerDob}
+                    onChange={(e) => setCustomerDob(e.target.value)}
+                    className="rounded border border-[#CBD5E1] bg-white px-2 py-1 font-mono text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                  />
+                </div>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder={language === 'hi' ? 'पता (QR से ऑटो)' : 'Address (auto-filled from Aadhaar QR)'}
+                    value={customerAddress}
+                    onChange={(e) => setCustomerAddress(e.target.value)}
+                    className="min-w-0 flex-1 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                  />
+                  {customerMaskedUid && (
+                    <span className="shrink-0 font-mono text-[10px] font-semibold text-[#475569] tabular-nums">
+                      {customerMaskedUid}
+                    </span>
+                  )}
+                </div>
+              </div>
+
               <div className="flex items-center justify-between">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
                   Current Customer Bill
@@ -286,7 +518,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
               </div>
 
               {billItems.length === 0 ? (
-                <p className="mt-3 rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-3 text-center text-xs text-[#64748B]">
+                <p className="mt-2.5 rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-3 text-center text-xs text-[#64748B]">
                   Tap services on the left to calculate bill &amp; change.
                 </p>
               ) : (
@@ -309,7 +541,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
               )}
 
               {/* Change Calculator */}
-              <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs">
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs">
                 <label className="flex items-center gap-2 text-[#475569]">
                   <span>Cash Given ₹</span>
                   <input
@@ -330,13 +562,31 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                 </span>
               </div>
 
-              {/* Record Buttons */}
-              <div className="mt-3 grid grid-cols-3 gap-2">
+              {/* Live Customer UPI Payment QR */}
+              {upiQrUrl && (
+                <div className="mt-2.5 flex items-center gap-3 rounded-lg border border-[#047857]/30 bg-[#ECFDF5] p-2.5">
+                  <img
+                    src={upiQrUrl}
+                    alt="UPI Payment QR"
+                    className="h-16 w-16 shrink-0 rounded bg-white p-0.5"
+                  />
+                  <div className="min-w-0 text-[11px]">
+                    <p className="font-bold text-[#065F46]">
+                      Scan &amp; Pay ₹{billTotal} (UPI)
+                    </p>
+                    <p className="truncate font-mono text-[#047857]">{shopProfile.upiId}</p>
+                    <p className="text-[#475569]">Works offline in any UPI app (GPay/PhonePe/Paytm)</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Record & Print Receipt Buttons */}
+              <div className="mt-2.5 grid grid-cols-4 gap-1.5">
                 <button
                   type="button"
                   disabled={billTotal <= 0}
                   onClick={() => recordSale('cash')}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#1D4ED8] px-2.5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-45"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#1D4ED8] px-2 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-45"
                 >
                   <Banknote className="h-3.5 w-3.5" />
                   Cash
@@ -345,19 +595,29 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                   type="button"
                   disabled={billTotal <= 0}
                   onClick={() => recordSale('upi')}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#047857] px-2.5 py-2 text-xs font-semibold text-white hover:bg-[#065F46] disabled:opacity-45"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#047857] px-2 py-2 text-xs font-semibold text-white hover:bg-[#065F46] disabled:opacity-45"
                 >
                   <QrCode className="h-3.5 w-3.5" />
                   UPI
                 </button>
                 <button
                   type="button"
-                  disabled={billTotal <= 0}
+                  disabled={billTotal <= 0 && !lastReceipt}
+                  onClick={triggerPrintReceipt}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#1D4ED8]/40 bg-[#EFF6FF] px-2 py-2 text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] disabled:opacity-45"
+                  title="Print customer billing receipt"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Receipt
+                </button>
+                <button
+                  type="button"
+                  disabled={billTotal <= 0 && !lastReceipt}
                   onClick={copyBillSlip}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-45"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-45"
                 >
                   <Copy className="h-3.5 w-3.5" />
-                  Slip
+                  Copy
                 </button>
               </div>
             </div>
@@ -369,17 +629,46 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                   Today&apos;s Log ({sales.length})
                 </p>
                 {sales.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSales([])}
-                    className="inline-flex items-center gap-1 text-[11px] text-[#64748B] hover:text-[#DC2626]"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    Reset Day
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const header = 'Time,Mode,Summary,Amount_INR\n';
+                        const rows = sales
+                          .map((s) => {
+                            const t = new Date(s.timestamp).toLocaleTimeString();
+                            const safeSum = `"${s.summary.replace(/"/g, '""')}"`;
+                            return `"${t}",${s.mode.toUpperCase()},${safeSum},${s.total}`;
+                          })
+                          .join('\n');
+                        const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `PrintDuniya_Sales_${new Date().toISOString().slice(0, 10)}.csv`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        setTimeout(() => URL.revokeObjectURL(url), 4000);
+                        onNotify('Exported daily sales register CSV');
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1D4ED8] hover:underline"
+                    >
+                      <Download className="h-3 w-3" />
+                      CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSales([])}
+                      className="inline-flex items-center gap-1 text-[11px] text-[#64748B] hover:text-[#DC2626]"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Reset Day
+                    </button>
+                  </div>
                 )}
               </div>
-              <div className="mt-1.5 max-h-32 space-y-1 overflow-y-auto text-[11px]">
+              <div className="mt-1.5 max-h-28 space-y-1 overflow-y-auto text-[11px]">
                 {sales.length === 0 ? (
                   <p className="text-[#94A3B8]">No recorded sales yet today.</p>
                 ) : (
@@ -406,6 +695,13 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
           </div>
         </div>
       </div>
+
+      <AadhaarQrScannerModal
+        isOpen={scannerOpen}
+        language={language}
+        onDetected={handleAadhaarDetected}
+        onClose={() => setScannerOpen(false)}
+      />
     </div>
   );
 };

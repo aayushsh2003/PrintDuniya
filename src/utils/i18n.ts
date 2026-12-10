@@ -43,6 +43,10 @@ export const UI_COPY: Record<
     saveTransparentPng: string;
     watermarkLabel: string;
     duplexLabel: string;
+    formOverlay: string;
+    pinStamp: string;
+    compressPdf: string;
+    labelsBtn: string;
   }
 > = {
   en: {
@@ -86,6 +90,10 @@ export const UI_COPY: Record<
     saveTransparentPng: 'Transparent PNG',
     watermarkLabel: 'Watermark',
     duplexLabel: 'Print Pass',
+    formOverlay: 'Form Overlay',
+    pinStamp: 'Pin Stamp',
+    compressPdf: 'PDF ≤ Size',
+    labelsBtn: 'Make Label',
   },
   hi: {
     navHome: 'होम',
@@ -128,5 +136,9 @@ export const UI_COPY: Record<
     saveTransparentPng: 'ट्रांसपेरेंट PNG',
     watermarkLabel: 'वॉटरमार्क',
     duplexLabel: 'प्रिंट पेज',
+    formOverlay: 'फ़ॉर्म ओवरले',
+    pinStamp: 'स्टाम्प पिन',
+    compressPdf: 'PDF ≤ साइज़',
+    labelsBtn: 'लेबल बनाएं',
   },
 };

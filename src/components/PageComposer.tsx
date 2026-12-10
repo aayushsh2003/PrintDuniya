@@ -3,27 +3,35 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ChevronDown,
   CopyPlus,
   FileSpreadsheet,
   FileText,
   Printer,
   RotateCw,
+  Ruler,
+  Tag,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   AppLanguage,
   DuplexPass,
   LayoutMode,
   PaperSize,
+  PassportGridVariant,
   SheetSettings,
   SheetSlotItem,
 } from '../types';
 import {
+  applyPrinterScale,
   computeSheetPages,
+  exportCalibrationRulerPdf,
   exportToDocx,
   exportToPdf,
   filterPagesByDuplexPass,
 } from '../utils/exportEngine';
+import { renderAddressLabelDataUrl } from '../utils/imageEngine';
 import { UI_COPY } from '../utils/i18n';
 
 interface PageComposerProps {
@@ -32,6 +40,8 @@ interface PageComposerProps {
   fullWidth?: boolean;
   language?: AppLanguage;
   onUpdateSettings: (patch: Partial<SheetSettings>) => void;
+  onAddGeneratedSheetItem?: (item: SheetSlotItem, targetLayout?: LayoutMode) => void;
+  onPrintCalibration?: () => void;
   onSwapFirstTwo: () => void;
   onMoveItem: (index: number, direction: -1 | 1) => void;
   onDuplicateItem: (item: SheetSlotItem) => void;
@@ -42,14 +52,15 @@ interface PageComposerProps {
   onNotify: (msg: string) => void;
 }
 
-const LAYOUT_OPTIONS: Array<{ id: LayoutMode; label: string }> = [
-  { id: 'id-stack', label: 'ID Stack' },
-  { id: 'multi-id-8', label: '8-ID Sheet' },
-  { id: 'full-page', label: 'Full' },
-  { id: 'two-up', label: '2-Up' },
-  { id: 'grid-4up', label: '4-Up' },
-  { id: 'passport-grid', label: 'Passport' },
-];
+const SENDER_FROM_STORAGE_KEY = 'printduniya_sender_from_v1';
+
+function loadSavedSenderFrom(): string {
+  try {
+    return localStorage.getItem(SENDER_FROM_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
 
 export const PageComposer: React.FC<PageComposerProps> = ({
   items,
@@ -57,6 +68,8 @@ export const PageComposer: React.FC<PageComposerProps> = ({
   fullWidth = false,
   language = 'en',
   onUpdateSettings,
+  onAddGeneratedSheetItem,
+  onPrintCalibration,
   onSwapFirstTwo,
   onMoveItem,
   onDuplicateItem,
@@ -67,22 +80,57 @@ export const PageComposer: React.FC<PageComposerProps> = ({
   onNotify,
 }) => {
   const [exporting, setExporting] = useState<'pdf' | 'docx' | null>(null);
+  const [pdfSizeMenuOpen, setPdfSizeMenuOpen] = useState(false);
+  const [customPdfKb, setCustomPdfKb] = useState(500);
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [measuredMm, setMeasuredMm] = useState(() => {
+    const scale = (settings.printerScalePercent || 100) / 100;
+    return String(Math.round((85.6 / scale) * 10) / 10);
+  });
+  const [labelModalOpen, setLabelModalOpen] = useState(false);
+  const [labelToText, setLabelToText] = useState('');
+  const [labelFromText, setLabelFromText] = useState(loadSavedSenderFrom);
+
   const copy = UI_COPY[language];
+
+  const layoutOptions: Array<{ id: LayoutMode; label: string }> = [
+    { id: 'id-stack', label: 'ID Stack' },
+    { id: 'multi-id-8', label: '8-ID Sheet' },
+    { id: 'full-page', label: 'Full' },
+    { id: 'two-up', label: '2-Up' },
+    { id: 'grid-4up', label: '4-Up' },
+    { id: 'passport-grid', label: 'Passport' },
+    { id: 'labels-grid', label: copy.labelsBtn },
+  ];
 
   const allPages = useMemo(() => computeSheetPages(items, settings), [items, settings]);
   const pages = useMemo(
-    () => filterPagesByDuplexPass(allPages, settings.duplexPass),
-    [allPages, settings.duplexPass]
+    () =>
+      applyPrinterScale(
+        filterPagesByDuplexPass(allPages, settings.duplexPass),
+        settings.printerScalePercent
+      ),
+    [allPages, settings.duplexPass, settings.printerScalePercent]
   );
   const approxCardWidthMm = Math.round(85.6 * (settings.idScalePercent / 100) * 10) / 10;
 
-  const handleSavePdf = async () => {
+  const handleSavePdf = async (targetMaxKb?: number) => {
     if (items.length === 0) return;
+    setPdfSizeMenuOpen(false);
     setExporting('pdf');
     try {
       const stamp = new Date().toISOString().slice(0, 10);
-      await exportToPdf(items, settings, `PrintDuniya_${stamp}.pdf`);
-      onNotify(`Saved PDF (${pages.length} page${pages.length > 1 ? 's' : ''})`);
+      const res = await exportToPdf(
+        items,
+        settings,
+        targetMaxKb ? `PrintDuniya_${stamp}_${targetMaxKb}KB.pdf` : `PrintDuniya_${stamp}.pdf`,
+        targetMaxKb
+      );
+      onNotify(
+        targetMaxKb
+          ? `Saved PDF (${res.actualKb} KB · target ≤ ${targetMaxKb} KB)`
+          : `Saved PDF (${pages.length} page${pages.length > 1 ? 's' : ''} · ${res.actualKb} KB)`
+      );
     } catch {
       onNotify('Could not export PDF. Check available memory.');
     } finally {
@@ -153,8 +201,8 @@ export const PageComposer: React.FC<PageComposerProps> = ({
         </div>
 
         {/* Layout Mode Tabs */}
-        <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-lg bg-[#F1F5F9] p-1 sm:grid-cols-6">
-          {LAYOUT_OPTIONS.map((opt) => (
+        <div className="mt-2.5 grid grid-cols-4 gap-1 rounded-lg bg-[#F1F5F9] p-1">
+          {layoutOptions.map((opt) => (
             <button
               key={opt.id}
               type="button"
@@ -190,26 +238,99 @@ export const PageComposer: React.FC<PageComposerProps> = ({
           )}
 
           {settings.layoutMode === 'passport-grid' && (
-            <div className="flex items-center justify-between gap-2 text-[#475569]">
-              <span className="whitespace-nowrap">Passport Size (35×45mm)</span>
-              <div className="flex items-center gap-1 rounded-md bg-[#F1F5F9] p-0.5">
-                {(settings.paperSize === 'PHOTO_4X6' ? ([4, 6] as const) : ([8, 12] as const)).map(
-                  (cnt) => (
+            <div className="space-y-1.5 text-[#475569]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="whitespace-nowrap">Photo Style</span>
+                <div className="flex items-center gap-0.5 rounded-md bg-[#F1F5F9] p-0.5">
+                  {(
+                    [
+                      ['standard', '35×45'],
+                      ['visa-2x2', 'Visa 2×2"'],
+                      ['combo-stamp', 'Combo + Stamp'],
+                    ] as Array<[PassportGridVariant, string]>
+                  ).map(([variant, label]) => (
                     <button
-                      key={cnt}
+                      key={variant}
                       type="button"
-                      onClick={() => onUpdateSettings({ passportCount: cnt })}
-                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                        settings.passportCount === cnt
+                      onClick={() => onUpdateSettings({ passportVariant: variant })}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${
+                        (settings.passportVariant || 'standard') === variant
                           ? 'bg-white text-[#1D4ED8] shadow-xs'
                           : 'text-[#475569]'
                       }`}
                     >
-                      {cnt}-Up
+                      {label}
                     </button>
-                  )
-                )}
+                  ))}
+                </div>
               </div>
+              {settings.passportVariant !== 'combo-stamp' ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="whitespace-nowrap">
+                    {settings.passportVariant === 'visa-2x2' ? 'Visa Count' : 'Copies / Sheet'}
+                  </span>
+                  <div className="flex items-center gap-1 rounded-md bg-[#F1F5F9] p-0.5">
+                    {(settings.paperSize === 'PHOTO_4X6'
+                      ? ([4, 6] as const)
+                      : ([8, 12] as const)
+                    ).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => onUpdateSettings({ passportCount: cnt })}
+                        className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                          settings.passportCount === cnt
+                            ? 'bg-white text-[#1D4ED8] shadow-xs'
+                            : 'text-[#475569]'
+                        }`}
+                      >
+                        {settings.passportVariant === 'visa-2x2'
+                          ? settings.paperSize === 'PHOTO_4X6'
+                            ? '4-Up'
+                            : cnt >= 12
+                            ? '9-Up'
+                            : '6-Up'
+                          : `${cnt}-Up`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-[#64748B]">
+                  Combo: Item 1 prints as Passport (35×45mm), Item 2 prints as Stamp (20×25mm).
+                </p>
+              )}
+            </div>
+          )}
+
+          {settings.layoutMode === 'labels-grid' && (
+            <div className="flex items-center justify-between gap-2 text-[#475569]">
+              <div className="flex items-center gap-1 rounded-md bg-[#F1F5F9] p-0.5">
+                {([12, 24] as const).map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => onUpdateSettings({ labelsPerPage: cnt })}
+                    className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                      (settings.labelsPerPage || 12) === cnt
+                        ? 'bg-white text-[#1D4ED8] shadow-xs'
+                        : 'text-[#475569]'
+                    }`}
+                  >
+                    {cnt}-Up
+                  </button>
+                ))}
+              </div>
+              {onAddGeneratedSheetItem && (
+                <button
+                  type="button"
+                  onClick={() => setLabelModalOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#1D4ED8]/40 bg-[#EFF6FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] whitespace-nowrap"
+                >
+                  <Tag className="h-3 w-3" />
+                  Make Label
+                </button>
+              )}
             </div>
           )}
 
@@ -280,6 +401,27 @@ export const PageComposer: React.FC<PageComposerProps> = ({
                 2× Pairs
               </label>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const scale = (settings.printerScalePercent || 100) / 100;
+                setMeasuredMm(String(Math.round((85.6 / scale) * 10) / 10));
+                setCalibrationOpen(true);
+              }}
+              title="Fix printer shrink/stretch so CR80 IDs & passport photos print to exact millimeter"
+              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                Math.abs((settings.printerScalePercent || 100) - 100) > 0.1
+                  ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                  : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] hover:bg-[#F1F5F9]'
+              }`}
+            >
+              <Ruler className="h-3 w-3" />
+              Calibrate mm
+              {Math.abs((settings.printerScalePercent || 100) - 100) > 0.1
+                ? ` (${settings.printerScalePercent}%)`
+                : ''}
+            </button>
 
             {items.length >= 2 && (
               <button
@@ -490,28 +632,266 @@ export const PageComposer: React.FC<PageComposerProps> = ({
           {copy.printNow}
         </button>
 
-        <div className="mt-2 grid grid-cols-2 gap-2">
+        <div className="mt-2 grid grid-cols-3 gap-1.5">
           <button
             type="button"
             disabled={items.length === 0 || exporting !== null}
-            onClick={handleSavePdf}
-            className="flex items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-45 whitespace-nowrap"
+            onClick={() => handleSavePdf()}
+            className="flex items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-45 whitespace-nowrap"
           >
             <FileText className="h-3.5 w-3.5 text-[#DC2626]" />
-            {exporting === 'pdf' ? 'Saving PDF...' : copy.savePdf}
+            {exporting === 'pdf' ? 'Saving...' : copy.savePdf}
           </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              disabled={items.length === 0 || exporting !== null}
+              onClick={() => setPdfSizeMenuOpen((o) => !o)}
+              title="Compress multi-page PDF under exact KB/MB limit for govt portals"
+              className="flex w-full items-center justify-center gap-1 rounded-lg border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2 py-2 text-xs font-medium text-[#1D4ED8] hover:bg-[#DBEAFE] disabled:opacity-45 whitespace-nowrap"
+            >
+              {copy.compressPdf}
+              <ChevronDown className="h-3 w-3" />
+            </button>
+            {pdfSizeMenuOpen && (
+              <div className="absolute right-0 bottom-full z-40 mb-1.5 w-52 rounded-lg border border-[#E2E8F0] bg-white p-2.5 shadow-xl">
+                <p className="text-[11px] font-semibold text-[#0F172A]">
+                  Compress Sheet PDF Under Size
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  {[
+                    { label: '≤ 300 KB', kb: 300 },
+                    { label: '≤ 500 KB', kb: 500 },
+                    { label: '≤ 1 MB', kb: 1000 },
+                    { label: '≤ 2 MB', kb: 2000 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.kb}
+                      type="button"
+                      onClick={() => handleSavePdf(opt.kb)}
+                      className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 text-xs font-medium text-[#0F172A] hover:border-[#1D4ED8] hover:bg-[#EFF6FF]"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 flex items-center gap-1.5 border-t border-[#F1F5F9] pt-2">
+                  <input
+                    type="number"
+                    min={50}
+                    max={10000}
+                    value={customPdfKb}
+                    onChange={(e) => setCustomPdfKb(Math.max(50, Number(e.target.value) || 500))}
+                    className="w-full rounded border border-[#CBD5E1] px-2 py-1 font-mono text-xs text-[#0F172A]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSavePdf(customPdfKb)}
+                    className="rounded bg-[#1D4ED8] px-2 py-1 text-xs font-medium text-white hover:bg-[#1E40AF]"
+                  >
+                    KB
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
             disabled={items.length === 0 || exporting !== null}
             onClick={handleSaveDocx}
-            className="flex items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-45 whitespace-nowrap"
+            className="flex items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-45 whitespace-nowrap"
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-[#1D4ED8]" />
-            {exporting === 'docx' ? 'Saving Word...' : copy.saveDocx}
+            {exporting === 'docx' ? 'Word...' : copy.saveDocx}
           </button>
         </div>
       </div>
+
+      {/* Address Label Builder Modal */}
+      {labelModalOpen && onAddGeneratedSheetItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0F172A]">
+                <Tag className="h-4 w-4 text-[#1D4ED8]" />
+                Parcel / Courier Address Label Maker
+              </div>
+              <button
+                type="button"
+                onClick={() => setLabelModalOpen(false)}
+                className="rounded p-1 text-[#64748B] hover:bg-[#F1F5F9]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 space-y-3 text-xs">
+              <label className="block">
+                <span className="font-semibold text-[#0F172A]">TO (Recipient Address &amp; PIN)</span>
+                <textarea
+                  rows={4}
+                  value={labelToText}
+                  onChange={(e) => setLabelToText(e.target.value)}
+                  placeholder="Rajesh Kumar&#10;House 42, Sector 4, Main Market&#10;Lucknow, UP - 226001 · Ph: 98XXXXXXXX"
+                  className="mt-1 w-full rounded-lg border border-[#CBD5E1] p-2.5 text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="font-semibold text-[#0F172A]">FROM (Saved Sender / Shop)</span>
+                <textarea
+                  rows={2}
+                  value={labelFromText}
+                  onChange={(e) => {
+                    setLabelFromText(e.target.value);
+                    try {
+                      localStorage.setItem(SENDER_FROM_STORAGE_KEY, e.target.value);
+                    } catch {
+                      // Ignore storage errors
+                    }
+                  }}
+                  placeholder="Sharma CSC &amp; Print Center · Mob: 99XXXXXXXX"
+                  className="mt-1 w-full rounded-lg border border-[#CBD5E1] p-2.5 text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+                />
+              </label>
+            </div>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setLabelModalOpen(false)}
+                className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F8FAFC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const rendered = renderAddressLabelDataUrl(labelToText, labelFromText);
+                  if (!rendered.dataUrl) return;
+                  onAddGeneratedSheetItem(
+                    {
+                      id: `label_${Date.now()}`,
+                      docId: `label_${Date.now()}`,
+                      label: 'Parcel Label',
+                      name: (labelToText.split('\n')[0] || 'Address Label').slice(0, 24),
+                      dataUrl: rendered.dataUrl,
+                      width: rendered.width,
+                      height: rendered.height,
+                    },
+                    'labels-grid'
+                  );
+                  setLabelModalOpen(false);
+                  onNotify('Added Address Label to sticker grid');
+                }}
+                className="rounded-lg bg-[#1D4ED8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF]"
+              >
+                Add to Label Sheet
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printer Millimeter Calibration Modal */}
+      {calibrationOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0F172A]">
+                <Ruler className="h-4 w-4 text-[#1D4ED8]" />
+                Printer Exact mm Calibration
+              </div>
+              <button
+                type="button"
+                onClick={() => setCalibrationOpen(false)}
+                className="rounded p-1 text-[#64748B] hover:bg-[#F1F5F9]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-[#475569]">
+              Print the 85.6 mm calibration box at 100% scale, measure its printed width with a
+              ruler, and enter the measured mm below so PVC IDs &amp; Passport photos match real scale.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  exportCalibrationRulerPdf();
+                  onNotify('Saved 85.6mm Calibration Ruler PDF');
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9]"
+              >
+                <FileText className="h-3.5 w-3.5 text-[#DC2626]" />
+                Save 85.6mm Test PDF
+              </button>
+              {onPrintCalibration && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalibrationOpen(false);
+                    onPrintCalibration();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#1D4ED8]/40 bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Print Test Bar
+                </button>
+              )}
+            </div>
+
+            <div className="mt-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
+              <label className="flex items-center justify-between gap-2 font-medium text-[#0F172A]">
+                <span>Measured Printed Width (mm):</span>
+                <input
+                  type="number"
+                  step={0.1}
+                  min={75}
+                  max={96}
+                  value={measuredMm}
+                  onChange={(e) => setMeasuredMm(e.target.value)}
+                  className="w-20 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-right font-mono text-xs"
+                />
+              </label>
+              <p className="mt-1.5 text-[11px] text-[#64748B] tabular-nums">
+                Active Scale Factor: <strong>{settings.printerScalePercent || 100}%</strong> (100% =
+                default)
+              </p>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateSettings({ printerScalePercent: 100 });
+                  setMeasuredMm('85.6');
+                  onNotify('Reset printer calibration to 100%');
+                }}
+                className="text-xs font-medium text-[#64748B] hover:text-[#0F172A]"
+              >
+                Reset 100%
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const val = parseFloat(measuredMm);
+                  if (!Number.isFinite(val) || val < 75 || val > 96) {
+                    onNotify('Enter a measured value between 75 mm and 96 mm');
+                    return;
+                  }
+                  const computed = Math.round(Math.max(92, Math.min(108, (85.6 / val) * 100)) * 10) / 10;
+                  onUpdateSettings({ printerScalePercent: computed });
+                  setCalibrationOpen(false);
+                  onNotify(`Saved printer calibration scale: ${computed}%`);
+                }}
+                className="rounded-lg bg-[#1D4ED8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF]"
+              >
+                Apply Calibration
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };
