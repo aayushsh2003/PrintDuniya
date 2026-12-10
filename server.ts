@@ -764,7 +764,11 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`PrintDuniya Offline server listening on http://0.0.0.0:${PORT}`);
+    console.log(`PrintDuniya Offline ready: http://localhost:${PORT}`);
+    const networkAddrs = detectLocalAddresses();
+    for (const item of networkAddrs) {
+      console.log(`  Network (${item.kind.toUpperCase()} - ${item.name}): http://${item.address}:${PORT}`);
+    }
   });
 }
 
