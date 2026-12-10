@@ -5,8 +5,10 @@ import {
   FileText,
   Languages,
   Lock,
+  Moon,
   Printer,
   ReceiptIndianRupee,
+  Sun,
   Volume2,
   VolumeX,
   Wrench,
@@ -24,6 +26,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { QRBridgeModal } from './components/QRBridgeModal';
 import type {
   AppLanguage,
+  AppTheme,
   BeamedTextMessage,
   CleanedDocument,
   CounterRateCardData,
@@ -62,6 +65,7 @@ import { loadSoundChimeEnabled, playCounterChime, saveSoundChimeEnabled } from '
 const SETTINGS_STORAGE_KEY = 'printduniya_sheet_settings_v1';
 const QR_SESSION_STORAGE_KEY = 'printduniya_qr_session_v1';
 const LANG_STORAGE_KEY = 'printduniya_lang_v1';
+const THEME_STORAGE_KEY = 'printduniya_theme_v1';
 const SUPPORTED_EXT_REGEX = /\.(jpe?g|png|webp|bmp|gif|pdf)$/i;
 const MAX_FOLDER_SCAN = 120;
 
@@ -94,6 +98,14 @@ function loadSavedLanguage(): AppLanguage {
     return localStorage.getItem(LANG_STORAGE_KEY) === 'hi' ? 'hi' : 'en';
   } catch {
     return 'en';
+  }
+}
+
+function loadSavedTheme(): AppTheme {
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
   }
 }
 
@@ -160,6 +172,7 @@ function createEmptyWorkspaceTab(): WorkspaceTabState {
 export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('home');
   const [language, setLanguage] = useState<AppLanguage>(loadSavedLanguage);
+  const [theme, setTheme] = useState<AppTheme>(loadSavedTheme);
   const [workspaces, setWorkspaces] = useState<
     [WorkspaceTabState, WorkspaceTabState, WorkspaceTabState]
   >(() => [createEmptyWorkspaceTab(), createEmptyWorkspaceTab(), createEmptyWorkspaceTab()]);
@@ -373,6 +386,7 @@ export default function App() {
       ]
     );
     setLanguage(loadSavedLanguage());
+    setTheme(loadSavedTheme());
     setSoundEnabled(loadSoundChimeEnabled());
   }, []);
 
@@ -414,6 +428,20 @@ export default function App() {
       // Ignore storage quota issues
     }
   }, [language]);
+
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', isDark ? '#0B1120' : '#1D4ED8');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [theme]);
 
   const ingestFiles = useCallback(
     async (
@@ -1530,6 +1558,30 @@ export default function App() {
             >
               <ReceiptIndianRupee className="h-3.5 w-3.5 text-[#047857]" />
               {t.counterBtn}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
+              title={
+                language === 'hi'
+                  ? 'नाइट शिफ्ट डार्क/लाइट थीम बदलें'
+                  : 'Toggle Night Shift Dark / Light studio theme'
+              }
+              aria-label="Toggle dark theme"
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                theme === 'dark'
+                  ? 'border-[#334155] bg-[#162032] text-[#F1F5F9] hover:bg-[#1E293B]'
+                  : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:bg-[#F1F5F9]'
+              }`}
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-3.5 w-3.5 text-[#FBBF24]" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              )}
+              <span className="hidden sm:inline">
+                {theme === 'dark' ? t.themeLight : t.themeDark}
+              </span>
             </button>
             <button
               type="button"

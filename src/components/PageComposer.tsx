@@ -1130,7 +1130,7 @@ export const PageComposer: React.FC<PageComposerProps> = ({
 
             <div
               style={{ aspectRatio: `${page.widthMm} / ${page.heightMm}` }}
-              className={`relative w-full overflow-hidden border bg-white ${
+              className={`print-paper-surface relative w-full overflow-hidden border bg-white ${
                 fullWidth
                   ? 'rounded-sm border-[#CBD5E1] shadow-md'
                   : 'border-[#CBD5E1] shadow-xs'

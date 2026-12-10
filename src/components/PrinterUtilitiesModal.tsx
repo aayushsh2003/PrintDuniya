@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   Droplets,
+  ExternalLink,
   FileSearch,
   HardDriveDownload,
   Printer,
@@ -47,6 +48,7 @@ const BACKUP_KEYS = [
   'printduniya_shop_profile_v1',
   'printduniya_sender_from_v1',
   'printduniya_lang_v1',
+  'printduniya_theme_v1',
   'printduniya_sound_chime_v1',
 ] as const;
 
@@ -303,7 +305,7 @@ export const PrinterUtilitiesModal: React.FC<PrinterUtilitiesModalProps> = ({
                     <span className="h-4 w-10 rounded-xs bg-[#00AEEF]" />
                     <span className="h-4 w-10 rounded-xs bg-[#EC008C]" />
                     <span className="h-4 w-10 rounded-xs bg-[#FFF200] border border-[#E2E8F0]" />
-                    <span className="h-4 w-10 rounded-xs bg-[#0F172A]" />
+                    <span className="nozzle-k-swatch h-4 w-10 rounded-xs bg-[#0F172A]" />
                     <span className="ml-auto font-mono text-[10px] text-[#64748B]">
                       CMYK + K Staircase
                     </span>
@@ -565,6 +567,21 @@ export const PrinterUtilitiesModal: React.FC<PrinterUtilitiesModalProps> = ({
               </div>
             </div>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-2.5 text-[11px] text-[#64748B]">
+          <span>
+            {isHi ? 'डेवलपर: आयुष शर्मा' : 'Developer: Aayush Sharma'} · aayushsharma4437@gmail.com
+          </span>
+          <a
+            href="https://aayush-ki-pehchan.vercel.app/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
+          >
+            aayush-ki-pehchan.vercel.app
+            <ExternalLink className="h-3 w-3" />
+          </a>
         </div>
       </div>
     </div>

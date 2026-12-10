@@ -4,6 +4,7 @@ import {
   Check,
   Crop,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FolderOpen,
   Laptop,
@@ -64,6 +65,8 @@ const HOME_COPY: Record<
     faqTitle: string;
     faqs: Array<{ q: string; a: string }>;
     footerTagline: string;
+    footerDeveloper: string;
+    footerPortfolio: string;
     footerLinks: { studio: string; sheet: string; qr: string; install: string };
   }
 > = {
@@ -197,6 +200,8 @@ const HOME_COPY: Record<
       },
     ],
     footerTagline: 'Snap to Sheet, Crisp & Neat — Offline Printing Made Complete',
+    footerDeveloper: 'Built by Aayush Sharma',
+    footerPortfolio: 'aayush-ki-pehchan.vercel.app',
     footerLinks: {
       studio: 'Crop & Print Studio',
       sheet: 'Full Sheet',
@@ -334,6 +339,8 @@ const HOME_COPY: Record<
       },
     ],
     footerTagline: 'फ़ोटो से साफ़ प्रिंट शीट तक — 100% ऑफ़लाइन दुकान सॉफ्टवेयर',
+    footerDeveloper: 'डेवलपर: आयुष शर्मा',
+    footerPortfolio: 'aayush-ki-pehchan.vercel.app',
     footerLinks: {
       studio: 'क्रॉप और प्रिंट स्टूडियो',
       sheet: 'प्रिंट शीट',
@@ -625,25 +632,49 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* Quiet Footer */}
       <footer className="mt-6 border-t border-[#E2E8F0] bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-xs text-[#64748B] md:px-8">
-          <div className="flex items-center gap-3">
-            <span className="font-display text-sm font-bold text-[#0F172A]">PrintDuniya</span>
-            <span aria-hidden="true">·</span>
-            <span>{h.footerTagline}</span>
+        <div className="mx-auto max-w-6xl space-y-3 px-5 py-6 text-xs text-[#64748B] md:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-display text-sm font-bold text-[#0F172A]">PrintDuniya</span>
+              <span aria-hidden="true">·</span>
+              <span>{h.footerTagline}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-5 font-medium text-[#475569]">
+              <button type="button" onClick={onOpenStudio} className="hover:text-[#0F172A]">
+                {h.footerLinks.studio}
+              </button>
+              <button type="button" onClick={onOpenFullSheet} className="hover:text-[#0F172A]">
+                {h.footerLinks.sheet}
+              </button>
+              <button type="button" onClick={onOpenQR} className="hover:text-[#0F172A]">
+                {h.footerLinks.qr}
+              </button>
+              <button type="button" onClick={onOpenInstall} className="hover:text-[#0F172A]">
+                {h.footerLinks.install}
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-5 font-medium text-[#475569]">
-            <button type="button" onClick={onOpenStudio} className="hover:text-[#0F172A]">
-              {h.footerLinks.studio}
-            </button>
-            <button type="button" onClick={onOpenFullSheet} className="hover:text-[#0F172A]">
-              {h.footerLinks.sheet}
-            </button>
-            <button type="button" onClick={onOpenQR} className="hover:text-[#0F172A]">
-              {h.footerLinks.qr}
-            </button>
-            <button type="button" onClick={onOpenInstall} className="hover:text-[#0F172A]">
-              {h.footerLinks.install}
-            </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F1F5F9] pt-3 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-[#334155]">{h.footerDeveloper}</span>
+              <span aria-hidden="true">·</span>
+              <a
+                href="https://aayush-ki-pehchan.vercel.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
+              >
+                {h.footerPortfolio}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+            <a
+              href="mailto:aayushsharma4437@gmail.com"
+              className="font-mono text-[11px] text-[#64748B] hover:text-[#1D4ED8] hover:underline"
+            >
+              aayushsharma4437@gmail.com
+            </a>
           </div>
         </div>
       </footer>

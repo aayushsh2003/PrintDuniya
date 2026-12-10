@@ -3,11 +3,14 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   HardDrive,
   Laptop,
+  Mail,
   Monitor,
   Smartphone,
   Terminal,
+  UserCheck,
 } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import type { AppLanguage } from '../types';
@@ -74,6 +77,10 @@ const INSTALL_COPY: Record<
     copiedMsg: string;
     copyErrMsg: string;
     downloadedBatMsg: string;
+    devCardTitle: string;
+    devRole: string;
+    devDesc: string;
+    devPortfolioBtn: string;
   }
 > = {
   en: {
@@ -139,6 +146,11 @@ const INSTALL_COPY: Record<
     copiedMsg: 'Copied command to clipboard',
     copyErrMsg: 'Copy failed—select the text manually',
     downloadedBatMsg: 'Downloaded Start_PrintDuniya.bat',
+    devCardTitle: 'Developer & Creator',
+    devRole: 'Aayush Sharma — Full-Stack & Offline Shop Tools Developer',
+    devDesc:
+      'Designed and built for Indian print shops, CSCs, and photo studios to run fast and offline on any PC.',
+    devPortfolioBtn: 'Visit Portfolio · aayush-ki-pehchan.vercel.app',
   },
   hi: {
     title: 'अपने लैपटॉप और 2GB RAM PC पर PrintDuniya इंस्टॉल करें',
@@ -202,6 +214,11 @@ const INSTALL_COPY: Record<
     copiedMsg: 'कमांड क्लिपबोर्ड पर कॉपी हो गया',
     copyErrMsg: 'कॉपी नहीं हुआ — मैनुअल सेलेक्ट करें',
     downloadedBatMsg: 'Start_PrintDuniya.bat डाउनलोड हो गया',
+    devCardTitle: 'डेवलपर परिचय (Developer)',
+    devRole: 'आयुष शर्मा (Aayush Sharma) — फ़ुल-स्टैक और ऑफ़लाइन शॉप टूल्स डेवलपर',
+    devDesc:
+      'भारतीय प्रिंट दुकानों, CSC केंद्रों और फ़ोटो स्टूडियो के लिए हर कंप्यूटर पर तेज़ और ऑफ़लाइन चलने के लिए निर्मित।',
+    devPortfolioBtn: 'पोर्टफोलियो देखें · aayush-ki-pehchan.vercel.app',
   },
 };
 
@@ -478,6 +495,39 @@ export const InstallSetupView: React.FC<InstallSetupViewProps> = ({
             </ul>
           </div>
         </div>
+
+        {/* Developer Details Card */}
+        <section className="rounded-xl border border-[#E2E8F0] bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#1D4ED8]">
+                <UserCheck className="h-3.5 w-3.5" />
+                <span>{copy.devCardTitle}</span>
+              </div>
+              <h3 className="text-sm font-bold text-[#0F172A]">{copy.devRole}</h3>
+              <p className="text-xs text-[#475569]">{copy.devDesc}</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <a
+                href="mailto:aayushsharma4437@gmail.com"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9] whitespace-nowrap"
+              >
+                <Mail className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                aayushsharma4437@gmail.com
+              </a>
+              <a
+                href="https://aayush-ki-pehchan.vercel.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] whitespace-nowrap"
+              >
+                {copy.devPortfolioBtn}
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );

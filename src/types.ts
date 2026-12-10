@@ -17,6 +17,8 @@ export type AspectRatioMode =
 
 export type AppLanguage = 'en' | 'hi';
 
+export type AppTheme = 'light' | 'dark';
+
 export type PassportBgMode = 'keep' | 'white' | 'blue';
 
 export interface PassportStudioOptions {

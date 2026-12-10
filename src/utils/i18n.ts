@@ -52,6 +52,8 @@ export const UI_COPY: Record<
     passbookSpreadBtn: string;
     printerToolsBtn: string;
     rateCardBtn: string;
+    themeDark: string;
+    themeLight: string;
   }
 > = {
   en: {
@@ -104,6 +106,8 @@ export const UI_COPY: Record<
     passbookSpreadBtn: 'Passbook Spread',
     printerToolsBtn: 'Printer & File Tools',
     rateCardBtn: 'Rate Card',
+    themeDark: 'Night',
+    themeLight: 'Day',
   },
   hi: {
     navHome: 'होम',
@@ -155,5 +159,7 @@ export const UI_COPY: Record<
     passbookSpreadBtn: 'पासबुक स्प्रेड',
     printerToolsBtn: 'प्रिंटर व फ़ाइल टूल्स',
     rateCardBtn: 'रेट कार्ड',
+    themeDark: 'डार्क',
+    themeLight: 'लाइट',
   },
 };
