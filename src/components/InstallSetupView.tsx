@@ -266,6 +266,7 @@ export const InstallSetupView: React.FC<InstallSetupViewProps> = ({
       'title PrintDuniya Offline Counter Server',
       'cd /d "%~dp0"',
       'echo Starting PrintDuniya Offline on http://localhost:3000 ...',
+      'set NODE_ENV=production',
       'start "" "http://localhost:3000"',
       'npm start',
       'pause',
