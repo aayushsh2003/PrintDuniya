@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   FolderOpen,
   ImagePlus,
   Layers,
@@ -28,6 +29,7 @@ interface IntakeTrayProps {
   onRefreshFolder: () => void;
   onToggleWatchFolder: () => void;
   onBrowseFiles: (files: FileList) => void;
+  onOpenCamera: () => void;
   onOpenQR: () => void;
   onLoadSample: () => void;
   onAutoStackTopTwo: () => void;
@@ -57,6 +59,7 @@ function formatSize(bytes: number): string {
 const SOURCE_LABELS_EN: Record<IntakeItem['source'], string> = {
   folder: 'Folder',
   qr: 'Phone QR',
+  camera: 'Camera',
   paste: 'Pasted',
   drop: 'File',
   sample: 'Sample',
@@ -65,6 +68,7 @@ const SOURCE_LABELS_EN: Record<IntakeItem['source'], string> = {
 const SOURCE_LABELS_HI: Record<IntakeItem['source'], string> = {
   folder: 'फ़ोल्डर',
   qr: 'फ़ोन QR',
+  camera: 'कैमरा',
   paste: 'पेस्ट',
   drop: 'फ़ाइल',
   sample: 'सैंपल',
@@ -84,6 +88,7 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
   onRefreshFolder,
   onToggleWatchFolder,
   onBrowseFiles,
+  onOpenCamera,
   onOpenQR,
   onLoadSample,
   onAutoStackTopTwo,
@@ -144,12 +149,12 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               : copy.pickFolder}
           </button>
 
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="flex items-center justify-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F1F5F9] whitespace-nowrap"
-              title="Browse image or PDF files"
+              title={isHi ? 'फ़ोटो या PDF फ़ाइल चुनें' : 'Browse image or PDF files'}
             >
               <ImagePlus className="h-3.5 w-3.5 shrink-0" />
               {copy.filesBtn}
@@ -157,9 +162,19 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
 
             <button
               type="button"
+              onClick={onOpenCamera}
+              className="flex items-center justify-center gap-1 rounded-md border border-[#1D4ED8]/30 bg-[#EFF6FF] px-2 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] whitespace-nowrap"
+              title={isHi ? 'फ़ोन कैमरे से फ्रंट और बैक ID फ़ोटो खींचें' : 'Capture Front & Back ID photo directly with camera'}
+            >
+              <Camera className="h-3.5 w-3.5 shrink-0" />
+              {copy.cameraBtn}
+            </button>
+
+            <button
+              type="button"
               onClick={onOpenQR}
               className="flex items-center justify-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F1F5F9] whitespace-nowrap"
-              title="Receive photos from phone over local Wi-Fi or USB tethering"
+              title={isHi ? 'लोकल Wi-Fi या USB से फ़ोन फ़ोटो प्राप्त करें' : 'Receive photos from phone over local Wi-Fi or USB tethering'}
             >
               <QrCode className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
               {copy.qrDrop}
@@ -172,7 +187,11 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               className="flex items-center justify-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-50 whitespace-nowrap"
               title={
                 folderName
-                  ? 'Re-scan folder for newest WhatsApp photos'
+                  ? isHi
+                    ? 'नई WhatsApp फ़ोटो के लिए फ़ोल्डर फिर से स्कैन करें'
+                    : 'Re-scan folder for newest WhatsApp photos'
+                  : isHi
+                  ? 'सैंपल तिरछा ID कार्ड पेयर लोड करें'
                   : 'Load sample tilted ID card pair'
               }
             >

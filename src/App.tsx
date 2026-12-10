@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, FileText, Languages, Lock, Printer, ReceiptIndianRupee } from 'lucide-react';
+import { CameraIdCaptureModal } from './components/CameraIdCaptureModal';
 import { CounterBillingModal } from './components/CounterBillingModal';
 import { CropCleanWorkspace } from './components/CropCleanWorkspace';
 import { HomePage } from './components/HomePage';
@@ -166,6 +167,7 @@ export default function App() {
   const fallbackDirInputRef = useRef<HTMLInputElement>(null);
 
   const [qrOpen, setQrOpen] = useState(false);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [qrSessionId, setQrSessionId] = useState<string>(loadOrCreateQrSessionId);
   const [qrConnected, setQrConnected] = useState(false);
   const [qrReceivedCount, setQrReceivedCount] = useState(0);
@@ -649,6 +651,119 @@ export default function App() {
       setIsBatchProcessing(false);
     }
   }, [intakeItems, showToast, language]);
+
+  const handleCameraImportManual = useCallback(
+    async (frontBlob: Blob, backBlob: Blob | null) => {
+      const now = Date.now();
+      const entries: Array<{ name: string; timestamp: number; size: number; blob: Blob }> = [
+        { name: `ID_Front_${now}.jpg`, timestamp: now + 50, size: frontBlob.size, blob: frontBlob },
+      ];
+      if (backBlob) {
+        entries.push({
+          name: `ID_Back_${now}.jpg`,
+          timestamp: now,
+          size: backBlob.size,
+          blob: backBlob,
+        });
+      }
+      const created = await ingestFiles(entries, 'camera');
+      if (created[0]) setActiveIntakeId(created[0].id);
+      setViewMode('workspace');
+      showToast(
+        language === 'hi'
+          ? 'कैमरा फ़ोटो क्रॉप स्टूडियो में खुल गई — कोने सेट करके फ्रंट/बैक जोड़ें'
+          : 'Camera capture opened — adjust corners and click Set ID Front / Back'
+      );
+    },
+    [ingestFiles, showToast, language]
+  );
+
+  const handleCameraAutoStack = useCallback(
+    async (frontBlob: Blob, backBlob: Blob | null) => {
+      const now = Date.now();
+      const rawEntries: Array<{
+        name: string;
+        timestamp: number;
+        size: number;
+        blob: Blob;
+        side: 'front' | 'back';
+      }> = [
+        {
+          name: `ID_Front_${now}.jpg`,
+          timestamp: now + 50,
+          size: frontBlob.size,
+          blob: frontBlob,
+          side: 'front',
+        },
+      ];
+      if (backBlob) {
+        rawEntries.push({
+          name: `ID_Back_${now}.jpg`,
+          timestamp: now,
+          size: backBlob.size,
+          blob: backBlob,
+          side: 'back',
+        });
+      }
+
+      await ingestFiles(rawEntries, 'camera');
+
+      const builtSlots: SheetSlotItem[] = [];
+      for (let i = 0; i < rawEntries.length; i++) {
+        const entry = rawEntries[i];
+        const { canvas: work } = await loadWorkingCanvas(entry.blob, 0, 900);
+        const corners = detectDocumentCorners(work);
+        work.width = 0;
+        work.height = 0;
+
+        const warped = await warpPerspectiveFromBlob(
+          entry.blob,
+          corners,
+          0,
+          2000,
+          0,
+          false,
+          'id-cr80'
+        );
+        const cleaned = applyDocumentClean(warped, 'auto', DEFAULT_ADJUSTMENTS);
+        const dataUrl = cleaned.toDataURL('image/jpeg', 0.92);
+
+        builtSlots.push({
+          id: `cam_${now}_${i}`,
+          docId: `cam_${now}_${i}`,
+          label:
+            entry.side === 'front'
+              ? language === 'hi'
+                ? 'फ्रंट'
+                : 'Front'
+              : language === 'hi'
+              ? 'बैक'
+              : 'Back',
+          name: entry.name,
+          dataUrl,
+          width: cleaned.width,
+          height: cleaned.height,
+        });
+
+        warped.width = 0;
+        warped.height = 0;
+        if (cleaned !== warped) {
+          cleaned.width = 0;
+          cleaned.height = 0;
+        }
+      }
+
+      setSheetItems(builtSlots);
+      setSheetSettings((s) => ({ ...s, layoutMode: 'id-stack', showCutGuides: true }));
+      setViewMode('workspace');
+      showToast(
+        language === 'hi'
+          ? 'ID फ्रंट (ऊपर) और बैक (नीचे) ऑटो-क्रॉप होकर PDF शीट तैयार है'
+          : 'Auto-cropped ID Front (Top) & Back (Bottom) onto styled print sheet'
+      );
+    },
+    [ingestFiles, showToast, language]
+  );
 
   const handleBatchProcessAll = useCallback(
     async (targetItems: IntakeItem[]) => {
@@ -1283,6 +1398,7 @@ export default function App() {
                 onRefreshFolder={handleRefreshFolder}
                 onToggleWatchFolder={() => setIsWatchingFolder((w) => !w)}
                 onBrowseFiles={(files) => handleBrowseFileList(files, 'drop', false)}
+                onOpenCamera={() => setCameraModalOpen(true)}
                 onOpenQR={() => setQrOpen(true)}
                 onLoadSample={handleLoadSample}
                 onAutoStackTopTwo={handleAutoStackTopTwo}
@@ -1563,6 +1679,14 @@ export default function App() {
           language={language}
           onResetSession={handleResetQrSession}
           onClose={() => setQrOpen(false)}
+        />
+
+        <CameraIdCaptureModal
+          isOpen={cameraModalOpen}
+          language={language}
+          onClose={() => setCameraModalOpen(false)}
+          onImportManual={handleCameraImportManual}
+          onAutoStackAndPrint={handleCameraAutoStack}
         />
       </div>
 

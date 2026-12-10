@@ -215,6 +215,21 @@ function renderMobileUploadPage(sessionId: string): string {
       border-radius: 10px;
       cursor: pointer;
     }
+    .cam-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 50px;
+      margin-top: 10px;
+      background: #0F172A;
+      color: #FFFFFF;
+      font-size: 15px;
+      font-weight: 600;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+    }
     .watch-btn.active {
       background: #16A34A;
       color: #FFFFFF;
@@ -275,16 +290,21 @@ function renderMobileUploadPage(sessionId: string): string {
       <p>Pick customer photos or PDF documents downloaded from WhatsApp. Transfer happens directly over USB tethering or local Wi-Fi without internet.</p>
       <label class="pick-btn" for="photoInput">Select Photos or PDF Documents</label>
       <input id="photoInput" type="file" accept="image/*,application/pdf,.jpg,.jpeg,.png,.webp,.bmp,.pdf" multiple />
+      <label class="cam-btn" for="camIdInput" id="camBtnLabel">Capture ID Photo with Camera (Front → Back)</label>
+      <input id="camIdInput" type="file" accept="image/*" capture="environment" />
       <button id="watchBtn" type="button" class="watch-btn">Auto-Watch Folder (Send New Downloads)</button>
       <div id="status" class="status"></div>
       <div class="hint">
-        <strong>WhatsApp Tip:</strong> In the file chooser, tap <strong>Browse &rarr; Downloads / WhatsApp Images / WhatsApp Documents</strong> to pick any downloaded photo or PDF. It opens right inside PrintDuniya on your PC.
+        <strong>WhatsApp &amp; Camera Tip:</strong> Tap <strong>Capture ID Photo</strong> twice (Front, then Back) to open your phone camera directly over USB/Wi-Fi without internet, or choose downloaded WhatsApp files above.
       </div>
       <ul id="sentList" class="list"></ul>
     </div>
   </main>
   <script>
     const input = document.getElementById('photoInput');
+    const camIdInput = document.getElementById('camIdInput');
+    const camBtnLabel = document.getElementById('camBtnLabel');
+    let camStep = 1;
     const statusEl = document.getElementById('status');
     const sentList = document.getElementById('sentList');
     const pcStateEl = document.getElementById('pcState');
@@ -350,6 +370,21 @@ function renderMobileUploadPage(sessionId: string): string {
       const files = Array.from(input.files || []);
       await uploadFiles(files);
       input.value = '';
+    });
+
+    camIdInput.addEventListener('change', async () => {
+      const raw = camIdInput.files && camIdInput.files[0];
+      if (!raw) return;
+      const sideLabel = camStep === 1 ? 'ID_Front' : 'ID_Back';
+      const namedFile = new File([raw], sideLabel + '_' + Date.now() + '.jpg', {
+        type: raw.type || 'image/jpeg'
+      });
+      await uploadFiles([namedFile]);
+      camStep = camStep === 1 ? 2 : 1;
+      camBtnLabel.textContent = camStep === 2
+        ? 'Now Capture ID BACK Side with Camera'
+        : 'Capture ID Photo with Camera (Front → Back)';
+      camIdInput.value = '';
     });
 
     if (typeof window.showDirectoryPicker === 'function') {

@@ -35,7 +35,7 @@ export interface FilterAdjustments {
   denoise: boolean;
 }
 
-export type IntakeSource = 'folder' | 'qr' | 'paste' | 'drop' | 'sample';
+export type IntakeSource = 'folder' | 'qr' | 'camera' | 'paste' | 'drop' | 'sample';
 
 export interface IntakeItem {
   id: string;

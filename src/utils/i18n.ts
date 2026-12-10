@@ -13,6 +13,7 @@ export const UI_COPY: Record<
     photoIntake: string;
     pickFolder: string;
     filesBtn: string;
+    cameraBtn: string;
     qrDrop: string;
     refreshBtn: string;
     sampleBtn: string;
@@ -60,6 +61,7 @@ export const UI_COPY: Record<
     photoIntake: 'Photo Intake',
     pickFolder: 'Pick WhatsApp Folder',
     filesBtn: 'Files',
+    cameraBtn: 'Camera ID',
     qrDrop: 'QR Drop',
     refreshBtn: 'Refresh',
     sampleBtn: 'Sample',
@@ -106,6 +108,7 @@ export const UI_COPY: Record<
     photoIntake: 'फ़ोटो इनटेक',
     pickFolder: 'WhatsApp फ़ोल्डर चुनें',
     filesBtn: 'फ़ाइलें',
+    cameraBtn: 'कैमरा ID',
     qrDrop: 'QR ड्रॉप',
     refreshBtn: 'रीफ़्रेश',
     sampleBtn: 'सैंपल',
