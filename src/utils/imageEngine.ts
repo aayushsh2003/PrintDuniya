@@ -1523,3 +1523,298 @@ export function renderAddressLabelDataUrl(
   canvas.height = 0;
   return { dataUrl, width: w, height: h };
 }
+
+/**
+ * Estimates slight camera tilt (-8 to +8 deg) from the dominant top/bottom edges
+ * of a document or horizontal shoulder/frame alignment so operators can auto-level in 1 click.
+ */
+export function estimateDocumentTiltAngle(sourceCanvas: HTMLCanvasElement): number {
+  const edgeMap = buildEdgeMap(sourceCanvas);
+  const { w, h, grad, threshold } = edgeMap;
+  const marginX = Math.max(4, Math.round(w * 0.04));
+  const marginY = Math.max(4, Math.round(h * 0.04));
+
+  const topPts: Array<{ x: number; y: number }> = [];
+  const botPts: Array<{ x: number; y: number }> = [];
+  const rays = 32;
+  const xStart = Math.round(w * 0.18);
+  const xEnd = Math.round(w * 0.82);
+
+  for (let i = 0; i < rays; i++) {
+    const x = Math.round(xStart + ((xEnd - xStart) * i) / (rays - 1));
+    for (let y = marginY; y < Math.round(h * 0.45); y++) {
+      if (grad[y * w + x] >= threshold) {
+        topPts.push({ x, y });
+        break;
+      }
+    }
+    for (let y = h - marginY; y > Math.round(h * 0.55); y--) {
+      if (grad[y * w + x] >= threshold) {
+        botPts.push({ x, y });
+        break;
+      }
+    }
+  }
+
+  const measureSlope = (pts: Array<{ x: number; y: number }>): number | null => {
+    if (pts.length < 8) return null;
+    const line = fitRobustLine(pts, true);
+    if (!line || Math.abs(line.b) < 1e-4) return null;
+    const slope = -line.a / line.b;
+    const deg = (Math.atan(slope) * 180) / Math.PI;
+    if (!Number.isFinite(deg) || Math.abs(deg) > 10) return null;
+    return -deg;
+  };
+
+  const tDeg = measureSlope(topPts);
+  const bDeg = measureSlope(botPts);
+  let raw = 0;
+  if (tDeg !== null && bDeg !== null && Math.abs(tDeg - bDeg) < 3.5) {
+    raw = (tDeg + bDeg) / 2;
+  } else if (tDeg !== null) {
+    raw = tDeg;
+  } else if (bDeg !== null) {
+    raw = bDeg;
+  }
+
+  const clamped = Math.max(-8, Math.min(8, raw));
+  return Math.round(clamped * 2) / 2;
+}
+
+/**
+ * Offline Portrait Auto-Level & Head Centering:
+ * Analyzes border wall color vs. foreground head silhouette in upper portrait region,
+ * levels subtle head tilt (-6..+6 deg), and horizontally centers the head with balanced crown margin.
+ */
+export function autoLevelAndCenterPortrait(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  if (w < 60 || h < 60) return sourceCanvas;
+
+  const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return sourceCanvas;
+  const d = ctx.getImageData(0, 0, w, h).data;
+
+  // Estimate border background RGB from outer left, top, and right margin pixels
+  let sr = 0,
+    sg = 0,
+    sb = 0,
+    cnt = 0;
+  for (let x = 2; x < w - 2; x += Math.max(2, Math.floor(w / 24))) {
+    const i = (2 * w + x) * 4;
+    sr += d[i];
+    sg += d[i + 1];
+    sb += d[i + 2];
+    cnt++;
+  }
+  for (let y = 4; y < Math.floor(h * 0.5); y += Math.max(2, Math.floor(h / 20))) {
+    const li = (y * w + 2) * 4;
+    const ri = (y * w + (w - 3)) * 4;
+    sr += d[li] + d[ri];
+    sg += d[li + 1] + d[ri + 1];
+    sb += d[li + 2] + d[ri + 2];
+    cnt += 2;
+  }
+  const refR = cnt > 0 ? sr / cnt : 230;
+  const refG = cnt > 0 ? sg / cnt : 230;
+  const refB = cnt > 0 ? sb / cnt : 230;
+
+  let headMinY = h;
+  let headSumX = 0;
+  let headCount = 0;
+  let upperSumX = 0;
+  let upperCount = 0;
+  let lowerSumX = 0;
+  let lowerCount = 0;
+
+  const yStart = Math.floor(h * 0.04);
+  const yMid = Math.floor(h * 0.34);
+  const yEnd = Math.floor(h * 0.62);
+  const xMargin = Math.floor(w * 0.08);
+
+  for (let y = yStart; y < yEnd; y++) {
+    for (let x = xMargin; x < w - xMargin; x++) {
+      const i = (y * w + x) * 4;
+      const dist = Math.hypot(d[i] - refR, d[i + 1] - refG, d[i + 2] - refB);
+      const isForeground = dist > 38;
+      if (!isForeground) continue;
+
+      if (y < headMinY) headMinY = y;
+      headSumX += x;
+      headCount++;
+      if (y < yMid) {
+        upperSumX += x;
+        upperCount++;
+      } else {
+        lowerSumX += x;
+        lowerCount++;
+      }
+    }
+  }
+
+  if (headCount < w * h * 0.02) {
+    return sourceCanvas;
+  }
+
+  const headCenterX = headSumX / headCount;
+  const shiftX = Math.max(-w * 0.14, Math.min(w * 0.14, w / 2 - headCenterX));
+
+  // Ideal crown space ~ 7% of photo height
+  const targetTopY = h * 0.075;
+  const shiftY = Math.max(-h * 0.08, Math.min(h * 0.08, targetTopY - headMinY));
+
+  let tiltDeg = 0;
+  if (upperCount > 60 && lowerCount > 60) {
+    const ux = upperSumX / upperCount;
+    const lx = lowerSumX / lowerCount;
+    const dy = (yEnd - yStart) * 0.5;
+    const angle = (Math.atan2(ux - lx, dy) * 180) / Math.PI;
+    if (Number.isFinite(angle) && Math.abs(angle) > 0.6 && Math.abs(angle) <= 12) {
+      tiltDeg = Math.max(-5, Math.min(5, -angle * 0.55));
+    }
+  }
+
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const octx = out.getContext('2d');
+  if (!octx) return sourceCanvas;
+
+  octx.fillStyle = `rgb(${Math.round(refR)}, ${Math.round(refG)}, ${Math.round(refB)})`;
+  octx.fillRect(0, 0, w, h);
+
+  octx.save();
+  octx.translate(w / 2 + shiftX, h / 2 + shiftY);
+  octx.rotate((tiltDeg * Math.PI) / 180);
+  // Subtle 4% zoom cushion so small shifts/rotations never leave edge seams
+  const padScale = 1.04;
+  octx.drawImage(sourceCanvas, (-w * padScale) / 2, (-h * padScale) / 2, w * padScale, h * padScale);
+  octx.restore();
+
+  return out;
+}
+
+/**
+ * Combines two photographed pages (e.g. open Bank Passbook, Ration Card, or 2-Page Certificate)
+ * with auto-corner perspective crop, size-matching, and document cleaning into one aligned spread.
+ */
+export async function buildPassbookSpreadDataUrl(
+  blobA: Blob,
+  blobB: Blob,
+  opts: {
+    orientation: 'side-by-side' | 'top-bottom';
+    autoCrop: boolean;
+    autoClean: boolean;
+    showDivider: boolean;
+  }
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const processHalf = async (blob: Blob): Promise<HTMLCanvasElement> => {
+    if (opts.autoCrop) {
+      const { canvas: work } = await loadWorkingCanvas(blob, 0, 950);
+      const corners = detectDocumentCorners(work);
+      work.width = 0;
+      work.height = 0;
+      const warped = await warpPerspectiveFromBlob(blob, corners, 0, 1400);
+      if (!opts.autoClean) return warped;
+      const cleaned = applyDocumentClean(warped, 'auto', DEFAULT_ADJUSTMENTS);
+      if (cleaned !== warped) {
+        warped.width = 0;
+        warped.height = 0;
+      }
+      return cleaned;
+    }
+
+    const { canvas: raw } = await loadWorkingCanvas(blob, 0, 1400);
+    if (!opts.autoClean) return raw;
+    const cleaned = applyDocumentClean(raw, 'auto', DEFAULT_ADJUSTMENTS);
+    if (cleaned !== raw) {
+      raw.width = 0;
+      raw.height = 0;
+    }
+    return cleaned;
+  };
+
+  const cA = await processHalf(blobA);
+  const cB = await processHalf(blobB);
+
+  const gap = 24;
+  const pad = 28;
+  let drawWA: number, drawHA: number, drawWB: number, drawHB: number;
+  let totalW: number, totalH: number;
+
+  if (opts.orientation === 'side-by-side') {
+    const targetH = Math.max(600, Math.min(1250, Math.round((cA.height + cB.height) / 2)));
+    drawHA = targetH;
+    drawWA = Math.max(120, Math.round((cA.width / Math.max(1, cA.height)) * targetH));
+    drawHB = targetH;
+    drawWB = Math.max(120, Math.round((cB.width / Math.max(1, cB.height)) * targetH));
+    totalW = pad * 2 + drawWA + gap + drawWB;
+    totalH = pad * 2 + targetH;
+  } else {
+    const targetW = Math.max(700, Math.min(1400, Math.round((cA.width + cB.width) / 2)));
+    drawWA = targetW;
+    drawHA = Math.max(120, Math.round((cA.height / Math.max(1, cA.width)) * targetW));
+    drawWB = targetW;
+    drawHB = Math.max(120, Math.round((cB.height / Math.max(1, cB.width)) * targetW));
+    totalW = pad * 2 + targetW;
+    totalH = pad * 2 + drawHA + gap + drawHB;
+  }
+
+  const out = document.createElement('canvas');
+  out.width = totalW;
+  out.height = totalH;
+  const ctx = out.getContext('2d', { alpha: false });
+  if (!ctx) {
+    cA.width = 0;
+    cA.height = 0;
+    cB.width = 0;
+    cB.height = 0;
+    return { dataUrl: '', width: 0, height: 0 };
+  }
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  if (opts.orientation === 'side-by-side') {
+    ctx.drawImage(cA, pad, pad, drawWA, drawHA);
+    ctx.drawImage(cB, pad + drawWA + gap, pad, drawWB, drawHB);
+    if (opts.showDivider) {
+      ctx.save();
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      const divX = pad + drawWA + gap / 2;
+      ctx.beginPath();
+      ctx.moveTo(divX, pad);
+      ctx.lineTo(divX, totalH - pad);
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else {
+    ctx.drawImage(cA, pad, pad, drawWA, drawHA);
+    ctx.drawImage(cB, pad, pad + drawHA + gap, drawWB, drawHB);
+    if (opts.showDivider) {
+      ctx.save();
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      const divY = pad + drawHA + gap / 2;
+      ctx.beginPath();
+      ctx.moveTo(pad, divY);
+      ctx.lineTo(totalW - pad, divY);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  const dataUrl = out.toDataURL('image/jpeg', 0.92);
+  cA.width = 0;
+  cA.height = 0;
+  cB.width = 0;
+  cB.height = 0;
+  out.width = 0;
+  out.height = 0;
+
+  return { dataUrl, width: totalW, height: totalH };
+}
+

@@ -36,10 +36,12 @@ import {
   FULL_CORNERS,
   applyDocumentClean,
   applyPassportEnhancements,
+  autoLevelAndCenterPortrait,
   buildEdgeMap,
   canvasToTransparentSignatureBlob,
   compressCanvasToTargetKb,
   detectDocumentCorners,
+  estimateDocumentTiltAngle,
   loadWorkingCanvas,
   renderFormOverlaysOnCanvas,
   snapPointToEdge,
@@ -112,6 +114,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
   const [cardPresetOpen, setCardPresetOpen] = useState(false);
   const [passportPanelOpen, setPassportPanelOpen] = useState(false);
   const [passportOpts, setPassportOpts] = useState<PassportStudioOptions>(DEFAULT_PASSPORT_OPTS);
+  const [autoCenterPortrait, setAutoCenterPortrait] = useState(false);
 
   const [overlayPanelOpen, setOverlayPanelOpen] = useState(false);
   const [placedOverlays, setPlacedOverlays] = useState<PlacedFormOverlay[]>([]);
@@ -209,6 +212,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     setPreset('auto');
     setAdjustments(DEFAULT_ADJUSTMENTS);
     setPassportOpts(DEFAULT_PASSPORT_OPTS);
+    setAutoCenterPortrait(false);
     setPassportPanelOpen(false);
     setOverlayPanelOpen(false);
     setPlacedOverlays([]);
@@ -232,7 +236,8 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     if (!warped || !outCanvas) return;
 
     const cleaned = applyDocumentClean(warped, preset, adjustments);
-    const enhanced = applyPassportEnhancements(cleaned, passportOpts);
+    const centered = autoCenterPortrait ? autoLevelAndCenterPortrait(cleaned) : cleaned;
+    const enhanced = applyPassportEnhancements(centered, passportOpts);
 
     outCanvas.width = enhanced.width;
     outCanvas.height = enhanced.height;
@@ -246,15 +251,19 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
       rw.getContext('2d')?.drawImage(warped, 0, 0);
     }
 
-    if (enhanced !== cleaned && enhanced !== warped) {
+    if (enhanced !== centered && enhanced !== cleaned && enhanced !== warped) {
       enhanced.width = 0;
       enhanced.height = 0;
+    }
+    if (centered !== cleaned && centered !== warped) {
+      centered.width = 0;
+      centered.height = 0;
     }
     if (cleaned !== warped) {
       cleaned.width = 0;
       cleaned.height = 0;
     }
-  }, [preset, adjustments, passportOpts, wipeEnabled]);
+  }, [preset, adjustments, autoCenterPortrait, passportOpts, wipeEnabled]);
 
   useEffect(() => {
     if (stage === 'clean') {
@@ -400,25 +409,36 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
       aspectMode
     );
     const cleanedHi = applyDocumentClean(warpedHi, preset, adjustments);
-    const enhancedHi = applyPassportEnhancements(cleanedHi, passportOpts);
+    const centeredHi = autoCenterPortrait ? autoLevelAndCenterPortrait(cleanedHi) : cleanedHi;
+    const enhancedHi = applyPassportEnhancements(centeredHi, passportOpts);
     const compositedHi = await renderFormOverlaysOnCanvas(enhancedHi, placedOverlays);
-    return { warpedHi, cleanedHi, enhancedHi, compositedHi };
+    return { warpedHi, cleanedHi, centeredHi, enhancedHi, compositedHi };
   };
 
   const cleanupCanvasSet = (set: {
     warpedHi: HTMLCanvasElement;
     cleanedHi: HTMLCanvasElement;
+    centeredHi: HTMLCanvasElement;
     enhancedHi: HTMLCanvasElement;
     compositedHi: HTMLCanvasElement;
   }) => {
-    const { warpedHi, cleanedHi, enhancedHi, compositedHi } = set;
-    if (compositedHi !== enhancedHi && compositedHi !== cleanedHi && compositedHi !== warpedHi) {
+    const { warpedHi, cleanedHi, centeredHi, enhancedHi, compositedHi } = set;
+    if (
+      compositedHi !== enhancedHi &&
+      compositedHi !== centeredHi &&
+      compositedHi !== cleanedHi &&
+      compositedHi !== warpedHi
+    ) {
       compositedHi.width = 0;
       compositedHi.height = 0;
     }
-    if (enhancedHi !== cleanedHi && enhancedHi !== warpedHi) {
+    if (enhancedHi !== centeredHi && enhancedHi !== cleanedHi && enhancedHi !== warpedHi) {
       enhancedHi.width = 0;
       enhancedHi.height = 0;
+    }
+    if (centeredHi !== cleanedHi && centeredHi !== warpedHi) {
+      centeredHi.width = 0;
+      centeredHi.height = 0;
     }
     if (cleanedHi !== warpedHi) {
       cleanedHi.width = 0;
@@ -847,6 +867,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 onClick={() => setPassportPanelOpen((p) => !p)}
                 className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   passportPanelOpen ||
+                  autoCenterPortrait ||
                   passportOpts.bgMode !== 'keep' ||
                   passportOpts.faceBoost ||
                   passportOpts.addBorder ||
@@ -984,6 +1005,37 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 {isHi ? 'झुकाव रीसेट' : 'Reset tilt'}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                if (!workingCanvasRef.current) return;
+                const detectedDeg = estimateDocumentTiltAngle(workingCanvasRef.current);
+                if (detectedDeg === 0) {
+                  onNotify?.(
+                    isHi ? 'डॉक्यूमेंट पहले से सीधा है (0°)' : 'Document already appears level (0°)'
+                  );
+                } else {
+                  const nextDeg = Math.max(
+                    -12,
+                    Math.min(12, Math.round((straightenDeg + detectedDeg) * 2) / 2)
+                  );
+                  setStraightenDeg(nextDeg);
+                  onNotify?.(
+                    isHi
+                      ? `ऑटो-लेवल लागू: ${nextDeg > 0 ? `+${nextDeg}` : nextDeg}°`
+                      : `Auto-leveled tilt: ${nextDeg > 0 ? `+${nextDeg}` : nextDeg}°`
+                  );
+                }
+              }}
+              className="rounded border border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF] whitespace-nowrap"
+              title={
+                isHi
+                  ? 'पेपर किनारों से तिरछापन अपने आप सीधा करें (ऑफ़लाइन)'
+                  : 'Auto-detect & level tilted document edges offline'
+              }
+            >
+              {isHi ? 'ऑटो-लेवल' : 'Auto-Level'}
+            </button>
             <label className="inline-flex cursor-pointer items-center gap-1.5 border-l border-[#E2E8F0] pl-3 select-none">
               <input
                 type="checkbox"
@@ -1389,6 +1441,25 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               className="h-3.5 w-3.5 accent-[#1D4ED8]"
             />
             <span className="font-medium whitespace-nowrap">{copy.faceBoost}</span>
+          </label>
+
+          <label
+            className="inline-flex cursor-pointer items-center gap-1.5 text-[#334155] select-none"
+            title={
+              isHi
+                ? 'चेहरे/सिर को बीच में लाएं और हल्का झुकाव सीधा करें'
+                : 'Offline auto-level head tilt & horizontally center portrait'
+            }
+          >
+            <input
+              type="checkbox"
+              checked={autoCenterPortrait}
+              onChange={(e) => setAutoCenterPortrait(e.target.checked)}
+              className="h-3.5 w-3.5 accent-[#1D4ED8]"
+            />
+            <span className="font-medium whitespace-nowrap">
+              {isHi ? 'हेड सेंटर & लेवल' : 'Center Head & Level'}
+            </span>
           </label>
 
           <label className="inline-flex cursor-pointer items-center gap-1.5 text-[#334155] select-none">

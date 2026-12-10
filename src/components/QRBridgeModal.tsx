@@ -1,7 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Check, CheckCircle2, Copy, RefreshCw, Smartphone, Wifi, X } from 'lucide-react';
-import type { AppLanguage } from '../types';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  MessageSquareText,
+  RefreshCw,
+  Smartphone,
+  Trash2,
+  Volume2,
+  VolumeX,
+  Wifi,
+  X,
+} from 'lucide-react';
+import type { AppLanguage, BeamedTextMessage } from '../types';
 
 interface NetworkIp {
   name: string;
@@ -14,6 +26,11 @@ interface QRBridgeModalProps {
   sessionId: string;
   connected: boolean;
   receivedCount: number;
+  beamedTexts?: BeamedTextMessage[];
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
+  onCopyBeamedText?: (text: string) => void;
+  onClearBeamedTexts?: () => void;
   language?: AppLanguage;
   onResetSession: () => void;
   onClose: () => void;
@@ -24,6 +41,11 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
   sessionId,
   connected,
   receivedCount,
+  beamedTexts = [],
+  soundEnabled = true,
+  onToggleSound,
+  onCopyBeamedText,
+  onClearBeamedTexts,
   language = 'en',
   onResetSession,
   onClose,
@@ -129,14 +151,31 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
                 : 'Receive customer WhatsApp photos or PDF documents directly from your connected phone without internet.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
-            aria-label="Close QR modal"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onToggleSound && (
+              <button
+                type="button"
+                onClick={onToggleSound}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium ${
+                  soundEnabled
+                    ? 'border-[#16A34A]/40 bg-[#F0FDF4] text-[#15803D]'
+                    : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]'
+                }`}
+                title={isHi ? 'नई फ़ाइल आने पर आवाज़ (चाइम) चालू/बंद करें' : 'Toggle audio chime on new upload'}
+              >
+                {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                {soundEnabled ? (isHi ? 'चाइम ऑन' : 'Chime On') : isHi ? 'म्यूट' : 'Muted'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+              aria-label="Close QR modal"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-[200px_1fr]">
@@ -272,11 +311,61 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
               </p>
               <p>
                 {isHi
-                  ? '3. WhatsApp फ़ोटो या PDF चुनें — वे तुरंत आपके PC पर आ जाएंगे।'
-                  : '3. Pick downloaded WhatsApp photos/PDFs — they appear on the PC immediately.'}
+                  ? '3. WhatsApp फ़ोटो, PDF या कॉपी किया गया टेक्स्ट चुनें — तुरंत PC पर आ जाएगा।'
+                  : '3. Pick WhatsApp photos/PDFs or beam copied text/links — they appear on PC immediately.'}
               </p>
             </div>
           </div>
+        </div>
+
+        {/* Phone-to-PC Text & Link Beam Inbox */}
+        <div className="mt-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
+              <MessageSquareText className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              {isHi
+                ? `फ़ोन से आया टेक्स्ट / लिंक (${beamedTexts.length})`
+                : `Phone-to-PC Text & Link Beam (${beamedTexts.length})`}
+            </span>
+            {beamedTexts.length > 0 && onClearBeamedTexts && (
+              <button
+                type="button"
+                onClick={onClearBeamedTexts}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#64748B] hover:text-[#DC2626]"
+              >
+                <Trash2 className="h-3 w-3" />
+                {isHi ? 'साफ़ करें' : 'Clear'}
+              </button>
+            )}
+          </div>
+          {beamedTexts.length === 0 ? (
+            <p className="mt-1.5 text-[11px] text-[#64748B]">
+              {isHi
+                ? 'फ़ोन पेज से पता, ट्रैकिंग नंबर या WhatsApp लिंक भेजें — यहाँ 1-क्लिक कॉपी के लिए दिखेगा।'
+                : 'Send any address, tracking ID, or WhatsApp link from the phone page — it appears here ready to copy.'}
+            </p>
+          ) : (
+            <div className="mt-2 max-h-28 space-y-1.5 overflow-y-auto">
+              {beamedTexts.map((note) => (
+                <div
+                  key={note.id}
+                  className="flex items-start justify-between gap-2 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[#0F172A]">
+                    {note.text}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onCopyBeamedText?.(note.text)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF]"
+                  >
+                    <Copy className="h-3 w-3" />
+                    {isHi ? 'कॉपी' : 'Copy'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -100,6 +100,9 @@ export function computeSheetPages(
 
     const pages: ComputedPage[] = [];
 
+    const nudgeX = Math.max(-5, Math.min(5, settings.pvcNudgeXMm || 0));
+    const nudgeY = Math.max(-5, Math.min(5, settings.pvcNudgeYMm || 0));
+
     for (let p = 0; p < pairs.length; p++) {
       const pair = pairs[p];
       const placements: PlacedItem[] = [];
@@ -119,8 +122,8 @@ export function computeSheetPages(
             const { wMm, hMm } = sized[idx];
             placements.push({
               item,
-              xMm: centerX - wMm / 2,
-              yMm: curY,
+              xMm: Math.max(0, centerX - wMm / 2 + nudgeX),
+              yMm: Math.max(0, curY + nudgeY),
               wMm,
               hMm,
             });
@@ -137,8 +140,8 @@ export function computeSheetPages(
           const { wMm, hMm } = sized[idx];
           placements.push({
             item,
-            xMm: (widthMm - wMm) / 2,
-            yMm: curY,
+            xMm: Math.max(0, (widthMm - wMm) / 2 + nudgeX),
+            yMm: Math.max(0, curY + nudgeY),
             wMm,
             hMm,
           });
@@ -390,6 +393,9 @@ export function computeSheetPages(
     const gridW = cellW * 2 + colGap;
     const startX = Math.max(marginMm, (widthMm - gridW) / 2);
 
+    const nudgeX = Math.max(-5, Math.min(5, settings.pvcNudgeXMm || 0));
+    const nudgeY = Math.max(-5, Math.min(5, settings.pvcNudgeYMm || 0));
+
     for (let i = 0; i < items.length; i += 8) {
       const chunk = items.slice(i, i + 8);
       const placements: PlacedItem[] = chunk.map((item, idx) => {
@@ -400,8 +406,8 @@ export function computeSheetPages(
         const cellY = marginMm + row * (cellH + rowGap);
         return {
           item,
-          xMm: cellX + (cellW - wMm) / 2,
-          yMm: cellY + (cellH - hMm) / 2,
+          xMm: Math.max(0, cellX + (cellW - wMm) / 2 + nudgeX),
+          yMm: Math.max(0, cellY + (cellH - hMm) / 2 + nudgeY),
           wMm,
           hMm,
         };
@@ -847,6 +853,83 @@ export function exportCalibrationRulerPdf(
   });
 
   doc.save(fileName);
+}
+
+/**
+ * Generates an offline Inkjet Nozzle-Check & Printhead Cleaning Strip PDF
+ * (either a tiny top-corner strip for scrap paper or a full A4 alignment check).
+ */
+export function exportNozzleCheckPdf(
+  mode: 'corner-strip' | 'full-a4' = 'corner-strip',
+  fileName?: string
+): void {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const drawNozzleBlock = (x: number, y: number, scale = 1) => {
+    doc.setFontSize(9 * scale);
+    doc.setTextColor(15, 23, 42);
+    doc.text('PrintDuniya CMYK + K Nozzle Health Strip', x, y + 4 * scale);
+
+    const colors: Array<{ label: string; rgb: [number, number, number] }> = [
+      { label: 'C', rgb: [0, 174, 239] },
+      { label: 'M', rgb: [236, 0, 140] },
+      { label: 'Y', rgb: [255, 242, 0] },
+      { label: 'K', rgb: [15, 23, 42] },
+    ];
+
+    colors.forEach((c, idx) => {
+      const bx = x + idx * 18 * scale;
+      const by = y + 7 * scale;
+      doc.setFillColor(c.rgb[0], c.rgb[1], c.rgb[2]);
+      doc.rect(bx, by, 15 * scale, 6 * scale, 'F');
+      doc.setFontSize(7 * scale);
+      doc.setTextColor(71, 85, 105);
+      doc.text(c.label, bx + 7.5 * scale, by + 9.5 * scale, { align: 'center' });
+    });
+
+    // Fine diagonal staircase lines (reveal clogged nozzles immediately)
+    doc.setDrawColor(15, 23, 42);
+    doc.setLineWidth(0.2);
+    const gx = x;
+    const gy = y + 20 * scale;
+    for (let i = 0; i < 12; i++) {
+      doc.line(gx + i * 5.8 * scale, gy, gx + i * 5.8 * scale + 3 * scale, gy + 5 * scale);
+    }
+    doc.setDrawColor(0, 174, 239);
+    for (let i = 0; i < 12; i++) {
+      doc.line(gx + i * 5.8 * scale, gy + 6 * scale, gx + i * 5.8 * scale + 3 * scale, gy + 11 * scale);
+    }
+    doc.setDrawColor(236, 0, 140);
+    for (let i = 0; i < 12; i++) {
+      doc.line(gx + i * 5.8 * scale, gy + 12 * scale, gx + i * 5.8 * scale + 3 * scale, gy + 17 * scale);
+    }
+  };
+
+  if (mode === 'corner-strip') {
+    drawNozzleBlock(10, 10, 1);
+  } else {
+    doc.setFontSize(13);
+    doc.text('PrintDuniya — Full A4 Nozzle Check & Color Calibration Sheet', 15, 18);
+    drawNozzleBlock(15, 26, 1.35);
+    drawNozzleBlock(110, 26, 1.35);
+    // Gradient bars
+    const steps = 10;
+    for (let s = 0; s < steps; s++) {
+      const shade = Math.round((s / (steps - 1)) * 255);
+      doc.setFillColor(shade, shade, shade);
+      doc.rect(15 + s * 17.5, 92, 17, 10, 'F');
+    }
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Grayscale step check (0% -> 100%) · Print at Actual Size (100%)', 15, 108);
+  }
+
+  doc.save(fileName || (mode === 'corner-strip' ? 'PrintDuniya_Nozzle_Strip.pdf' : 'PrintDuniya_A4_Nozzle_Test.pdf'));
 }
 
 export async function exportToDocx(

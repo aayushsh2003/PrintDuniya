@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpDown,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   CopyPlus,
@@ -16,11 +17,13 @@ import {
   RotateCw,
   Ruler,
   Scissors,
+  ShieldAlert,
   SlidersHorizontal,
   Tag,
   Trash2,
   Users,
   AlertTriangle,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -52,6 +55,8 @@ interface PageComposerProps {
   onUpdateSettings: (patch: Partial<SheetSettings>) => void;
   onUpdateItemCopies?: (id: string, copies: number) => void;
   onOpenFullSheet?: () => void;
+  onOpenPrinterTools?: () => void;
+  onOpenSpreadAligner?: () => void;
   onAddGeneratedSheetItem?: (item: SheetSlotItem, targetLayout?: LayoutMode) => void;
   onPrintCalibration?: () => void;
   onSwapFirstTwo: () => void;
@@ -90,6 +95,8 @@ export const PageComposer: React.FC<PageComposerProps> = ({
   onUpdateSettings,
   onUpdateItemCopies,
   onOpenFullSheet,
+  onOpenPrinterTools,
+  onOpenSpreadAligner,
   onAddGeneratedSheetItem,
   onPrintCalibration,
   onSwapFirstTwo,
@@ -762,6 +769,114 @@ export const PageComposer: React.FC<PageComposerProps> = ({
           )}
         </div>
 
+        {/* PVC Tray Slot Nudge (±0.5mm) & Alignment Overlay (Full Sheet ID modes) */}
+        {fullWidth &&
+          (settings.layoutMode === 'id-stack' || settings.layoutMode === 'multi-id-8') && (
+            <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 space-y-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-[#0F172A]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.pvcTrayEnabled)}
+                    onChange={(e) => onUpdateSettings({ pvcTrayEnabled: e.target.checked })}
+                    className="rounded border-[#CBD5E1] accent-[#0891B2]"
+                  />
+                  {isHi ? 'PVC ट्रे अलाइनमेंट गाइड' : 'PVC Tray Alignment Guide'}
+                </label>
+                {((settings.pvcNudgeXMm || 0) !== 0 || (settings.pvcNudgeYMm || 0) !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ pvcNudgeXMm: 0, pvcNudgeYMm: 0 })}
+                    className="font-medium text-[#1D4ED8] hover:underline"
+                  >
+                    {isHi ? '0 रीसेट' : 'Reset 0'}
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex items-center justify-between rounded border border-[#CBD5E1] bg-white px-2 py-1">
+                  <span className="text-[#475569]">X</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          pvcNudgeXMm: Math.max(
+                            -5,
+                            Math.round(((settings.pvcNudgeXMm || 0) - 0.5) * 10) / 10
+                          ),
+                        })
+                      }
+                      className="rounded border border-[#E2E8F0] px-1.5 text-[#334155] hover:bg-[#F1F5F9]"
+                    >
+                      -
+                    </button>
+                    <span className="w-11 text-center font-mono font-semibold text-[#0F172A] tabular-nums">
+                      {(settings.pvcNudgeXMm || 0) > 0
+                        ? `+${settings.pvcNudgeXMm}`
+                        : settings.pvcNudgeXMm || 0}
+                      mm
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          pvcNudgeXMm: Math.min(
+                            5,
+                            Math.round(((settings.pvcNudgeXMm || 0) + 0.5) * 10) / 10
+                          ),
+                        })
+                      }
+                      className="rounded border border-[#E2E8F0] px-1.5 text-[#334155] hover:bg-[#F1F5F9]"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between rounded border border-[#CBD5E1] bg-white px-2 py-1">
+                  <span className="text-[#475569]">Y</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          pvcNudgeYMm: Math.max(
+                            -5,
+                            Math.round(((settings.pvcNudgeYMm || 0) - 0.5) * 10) / 10
+                          ),
+                        })
+                      }
+                      className="rounded border border-[#E2E8F0] px-1.5 text-[#334155] hover:bg-[#F1F5F9]"
+                    >
+                      -
+                    </button>
+                    <span className="w-11 text-center font-mono font-semibold text-[#0F172A] tabular-nums">
+                      {(settings.pvcNudgeYMm || 0) > 0
+                        ? `+${settings.pvcNudgeYMm}`
+                        : settings.pvcNudgeYMm || 0}
+                      mm
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          pvcNudgeYMm: Math.min(
+                            5,
+                            Math.round(((settings.pvcNudgeYMm || 0) + 0.5) * 10) / 10
+                          ),
+                        })
+                      }
+                      className="rounded border border-[#E2E8F0] px-1.5 text-[#334155] hover:bg-[#F1F5F9]"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
         {/* Watermark & Manual Duplex Print Pass */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-2">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -1092,6 +1207,20 @@ export const PageComposer: React.FC<PageComposerProps> = ({
                     );
                   })}
 
+                  {/* PVC Tray Slot Alignment Overlay (Preview Only) */}
+                  {settings.pvcTrayEnabled &&
+                    (settings.layoutMode === 'id-stack' ||
+                      settings.layoutMode === 'multi-id-8') && (
+                      <div className="pointer-events-none absolute inset-[2%] rounded border-2 border-dashed border-[#0891B2]/55 bg-[#ECFEFF]/10">
+                        <span className="absolute top-1 left-2 rounded bg-[#0891B2]/90 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                          PVC TRAY GUIDE · X {(settings.pvcNudgeXMm || 0) >= 0 ? '+' : ''}
+                          {settings.pvcNudgeXMm || 0}mm · Y{' '}
+                          {(settings.pvcNudgeYMm || 0) >= 0 ? '+' : ''}
+                          {settings.pvcNudgeYMm || 0}mm
+                        </span>
+                      </div>
+                    )}
+
                   {/* Remaining Blank Sheet Visualization (Full Sheet Preview Only) */}
                   {isPassportPack && fullWidth && isLastPage && blankMmOnPage >= 25 && (
                     <div
@@ -1119,6 +1248,39 @@ export const PageComposer: React.FC<PageComposerProps> = ({
 
   const renderExportBar = (
     <div className="border-t border-[#E2E8F0] bg-white p-3.5 shrink-0">
+      {settings.mirrorMode && (
+        <div
+          className={`mb-2.5 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+            settings.layoutMode === 'passport-grid' ||
+            settings.layoutMode === 'full-page' ||
+            settings.layoutMode === 'labels-grid'
+              ? 'border-[#D97706]/50 bg-[#FFFBEB] text-[#92400E]'
+              : 'border-[#0891B2]/35 bg-[#ECFEFF] text-[#155E75]'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold min-w-0">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {settings.layoutMode === 'passport-grid' ||
+              settings.layoutMode === 'full-page' ||
+              settings.layoutMode === 'labels-grid'
+                ? isHi
+                  ? 'PVC मिरर चालू है! सामान्य फ़ोटो उल्टी छपेंगी'
+                  : 'PVC Mirror is ON — normal prints will reverse!'
+                : isHi
+                ? 'PVC ट्रांसफर मिरर चालू है'
+                : 'PVC Transfer Mirror ON'}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onUpdateSettings({ mirrorMode: false })}
+            className="shrink-0 rounded bg-white/90 px-2 py-0.5 text-[10px] font-bold text-[#0F172A] border border-current/20 hover:bg-white"
+          >
+            {isHi ? 'बंद करें' : 'Turn Off'}
+          </button>
+        </div>
+      )}
       <button
         type="button"
         disabled={items.length === 0}
@@ -1541,6 +1703,28 @@ export const PageComposer: React.FC<PageComposerProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
+                {onOpenSpreadAligner && (
+                  <button
+                    type="button"
+                    onClick={onOpenSpreadAligner}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                    {copy.passbookSpreadBtn}
+                  </button>
+                )}
+
+                {onOpenPrinterTools && (
+                  <button
+                    type="button"
+                    onClick={onOpenPrinterTools}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap"
+                  >
+                    <Wrench className="h-3.5 w-3.5 text-[#475569]" />
+                    {copy.printerToolsBtn}
+                  </button>
+                )}
+
                 {pages.length > 1 && (
                   <div className="hidden md:flex items-center gap-0.5 rounded-md bg-[#F1F5F9] p-0.5 text-[11px]">
                     <button

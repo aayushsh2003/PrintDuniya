@@ -22,17 +22,25 @@ interface UploadedFileEntry {
   buffer: Buffer;
 }
 
+interface UploadedTextEntry {
+  id: string;
+  text: string;
+  timestamp: number;
+}
+
 interface QRSession {
   id: string;
   createdAt: number;
   lastActivity: number;
   files: Map<string, UploadedFileEntry>;
+  texts: Map<string, UploadedTextEntry>;
   clients: Set<Response>;
 }
 
 const sessions = new Map<string, QRSession>();
 const MAX_SESSIONS = 30;
 const MAX_FILES_PER_SESSION = 24;
+const MAX_TEXTS_PER_SESSION = 24;
 const SESSION_TTL_MS = 15 * 60 * 1000;
 
 function getOrCreateSession(sessionId: string): QRSession {
@@ -52,6 +60,7 @@ function getOrCreateSession(sessionId: string): QRSession {
       createdAt: Date.now(),
       lastActivity: Date.now(),
       files: new Map(),
+      texts: new Map(),
       clients: new Set(),
     };
     sessions.set(safeId, session);
@@ -65,6 +74,7 @@ setInterval(() => {
   for (const [id, session] of sessions.entries()) {
     if (now - session.lastActivity > SESSION_TTL_MS && session.clients.size === 0) {
       session.files.clear();
+      session.texts.clear();
       sessions.delete(id);
     }
   }
@@ -294,8 +304,13 @@ function renderMobileUploadPage(sessionId: string): string {
       <input id="camIdInput" type="file" accept="image/*" capture="environment" />
       <button id="watchBtn" type="button" class="watch-btn">Auto-Watch Folder (Send New Downloads)</button>
       <div id="status" class="status"></div>
+      <div style="margin-top:16px;padding-top:14px;border-top:1px solid #E2E8F0;">
+        <div style="font-size:13px;font-weight:700;margin-bottom:6px;">Beam Text, Address or Link to PC</div>
+        <textarea id="textInput" rows="2" placeholder="Paste customer address, tracking ID, form number or link..." style="width:100%;padding:10px;border:1px solid #CBD5E1;border-radius:8px;font-size:13px;font-family:inherit;resize:vertical;"></textarea>
+        <button id="sendTextBtn" type="button" class="watch-btn" style="display:flex;margin-top:8px;">Send Text to Counter PC</button>
+      </div>
       <div class="hint">
-        <strong>WhatsApp &amp; Camera Tip:</strong> Tap <strong>Capture ID Photo</strong> twice (Front, then Back) to open your phone camera directly over USB/Wi-Fi without internet, or choose downloaded WhatsApp files above.
+        <strong>WhatsApp &amp; Camera Tip:</strong> Tap <strong>Capture ID Photo</strong> twice (Front, then Back) to open your phone camera directly over USB/Wi-Fi without internet, or paste text/links above.
       </div>
       <ul id="sentList" class="list"></ul>
     </div>
@@ -304,6 +319,8 @@ function renderMobileUploadPage(sessionId: string): string {
     const input = document.getElementById('photoInput');
     const camIdInput = document.getElementById('camIdInput');
     const camBtnLabel = document.getElementById('camBtnLabel');
+    const textInput = document.getElementById('textInput');
+    const sendTextBtn = document.getElementById('sendTextBtn');
     let camStep = 1;
     const statusEl = document.getElementById('status');
     const sentList = document.getElementById('sentList');
@@ -385,6 +402,36 @@ function renderMobileUploadPage(sessionId: string): string {
         ? 'Now Capture ID BACK Side with Camera'
         : 'Capture ID Photo with Camera (Front → Back)';
       camIdInput.value = '';
+    });
+
+    sendTextBtn.addEventListener('click', async () => {
+      const txt = (textInput.value || '').trim();
+      if (!txt) return;
+      statusEl.className = 'status';
+      statusEl.textContent = 'Sending text to counter PC...';
+      try {
+        const res = await fetch('/api/qr/' + encodeURIComponent(sessionId) + '/text', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: txt })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Could not send text');
+        statusEl.className = 'status ok';
+        statusEl.textContent = 'Text beamed to PC clipboard / QR panel.';
+        const li = document.createElement('li');
+        const nameEl = document.createElement('strong');
+        nameEl.textContent = txt.slice(0, 60);
+        const badge = document.createElement('span');
+        badge.textContent = 'Text Sent';
+        li.appendChild(nameEl);
+        li.appendChild(badge);
+        sentList.prepend(li);
+        textInput.value = '';
+      } catch (err) {
+        statusEl.className = 'status err';
+        statusEl.textContent = 'Error: ' + (err && err.message ? err.message : 'Failed');
+      }
     });
 
     if (typeof window.showDirectoryPicker === 'function') {
@@ -497,7 +544,8 @@ async function startServer() {
       size: f.size,
       timestamp: f.timestamp,
     }));
-    res.json({ ok: true, files });
+    const texts = Array.from(session.texts.values());
+    res.json({ ok: true, files, texts });
   });
 
   app.get('/api/qr/:sessionId/events', (req: Request, res: Response) => {
@@ -527,6 +575,10 @@ async function startServer() {
       );
     }
 
+    for (const note of session.texts.values()) {
+      res.write(`data: ${JSON.stringify({ type: 'text', note })}\n\n`);
+    }
+
     const heartbeat = setInterval(() => {
       res.write(': ping\n\n');
     }, 25_000);
@@ -535,6 +587,42 @@ async function startServer() {
       clearInterval(heartbeat);
       session.clients.delete(res);
     });
+  });
+
+  app.post('/api/qr/:sessionId/text', express.json({ limit: '64kb' }), (req: Request, res: Response) => {
+    const sessionId = String(req.params.sessionId || 'default');
+    const session = getOrCreateSession(sessionId);
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!rawText) {
+      res.status(400).json({ ok: false, error: 'Text cannot be empty' });
+      return;
+    }
+    const text = rawText.slice(0, 4000);
+    if (session.texts.size >= MAX_TEXTS_PER_SESSION) {
+      const oldestId = session.texts.keys().next().value;
+      if (oldestId) session.texts.delete(oldestId);
+    }
+    const note: UploadedTextEntry = {
+      id: crypto.randomUUID(),
+      text,
+      timestamp: Date.now(),
+    };
+    session.texts.set(note.id, note);
+    const payload = `data: ${JSON.stringify({ type: 'text', note })}\n\n`;
+    for (const client of session.clients) {
+      client.write(payload);
+    }
+    res.json({ ok: true, note });
+  });
+
+  app.delete('/api/qr/:sessionId/text/:textId', (req: Request, res: Response) => {
+    const sessionId = String(req.params.sessionId || 'default');
+    const textId = String(req.params.textId || '');
+    const session = sessions.get(sessionId);
+    if (session) {
+      session.texts.delete(textId);
+    }
+    res.json({ ok: true });
   });
 
   const inferMimeType = (file: Express.Multer.File): string | null => {

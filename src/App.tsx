@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, FileText, Languages, Lock, Printer, ReceiptIndianRupee } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  FileText,
+  Languages,
+  Lock,
+  Printer,
+  ReceiptIndianRupee,
+  Volume2,
+  VolumeX,
+  Wrench,
+} from 'lucide-react';
 import { CameraIdCaptureModal } from './components/CameraIdCaptureModal';
 import { CounterBillingModal } from './components/CounterBillingModal';
 import { CropCleanWorkspace } from './components/CropCleanWorkspace';
@@ -7,11 +18,15 @@ import { HomePage } from './components/HomePage';
 import { InstallSetupView } from './components/InstallSetupView';
 import { IntakeTray } from './components/IntakeTray';
 import { PageComposer } from './components/PageComposer';
+import { PassbookSpreadModal } from './components/PassbookSpreadModal';
+import { PrinterUtilitiesModal } from './components/PrinterUtilitiesModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { QRBridgeModal } from './components/QRBridgeModal';
 import type {
   AppLanguage,
+  BeamedTextMessage,
   CleanedDocument,
+  CounterRateCardData,
   CounterReceiptData,
   FormStampAsset,
   IntakeItem,
@@ -42,6 +57,7 @@ import {
   parsePageRangeInput,
 } from './utils/pdfImport';
 import { generateSampleIdPair } from './utils/sampleGenerator';
+import { loadSoundChimeEnabled, playCounterChime, saveSoundChimeEnabled } from './utils/sound';
 
 const SETTINGS_STORAGE_KEY = 'printduniya_sheet_settings_v1';
 const QR_SESSION_STORAGE_KEY = 'printduniya_qr_session_v1';
@@ -68,6 +84,9 @@ const DEFAULT_SETTINGS: SheetSettings = {
   printerScalePercent: 100,
   watermarkText: '',
   duplexPass: 'all',
+  pvcTrayEnabled: false,
+  pvcNudgeXMm: 0,
+  pvcNudgeYMm: 0,
 };
 
 function loadSavedLanguage(): AppLanguage {
@@ -122,13 +141,94 @@ type DirectoryPickerHandle = {
 
 type ViewMode = 'home' | 'workspace' | 'sheet' | 'install';
 
+interface WorkspaceTabState {
+  intakeItems: IntakeItem[];
+  activeIntakeId: string | null;
+  sheetItems: SheetSlotItem[];
+  sheetSettings: SheetSettings;
+}
+
+function createEmptyWorkspaceTab(): WorkspaceTabState {
+  return {
+    intakeItems: [],
+    activeIntakeId: null,
+    sheetItems: [],
+    sheetSettings: loadSavedSettings(),
+  };
+}
+
 export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('home');
   const [language, setLanguage] = useState<AppLanguage>(loadSavedLanguage);
-  const [intakeItems, setIntakeItems] = useState<IntakeItem[]>([]);
-  const [activeIntakeId, setActiveIntakeId] = useState<string | null>(null);
-  const [sheetItems, setSheetItems] = useState<SheetSlotItem[]>([]);
-  const [sheetSettings, setSheetSettings] = useState<SheetSettings>(loadSavedSettings);
+  const [workspaces, setWorkspaces] = useState<
+    [WorkspaceTabState, WorkspaceTabState, WorkspaceTabState]
+  >(() => [createEmptyWorkspaceTab(), createEmptyWorkspaceTab(), createEmptyWorkspaceTab()]);
+  const [activeTabIdx, setActiveTabIdx] = useState<0 | 1 | 2>(0);
+  const activeTabIdxRef = useRef<0 | 1 | 2>(0);
+  activeTabIdxRef.current = activeTabIdx;
+
+  const activeTab = workspaces[activeTabIdx];
+  const intakeItems = activeTab.intakeItems;
+  const activeIntakeId = activeTab.activeIntakeId;
+  const sheetItems = activeTab.sheetItems;
+  const sheetSettings = activeTab.sheetSettings;
+
+  const updateTab = useCallback(
+    (tabIdx: 0 | 1 | 2, updater: (cur: WorkspaceTabState) => WorkspaceTabState) => {
+      setWorkspaces((prev) =>
+        prev.map((ws, idx) => (idx === tabIdx ? updater(ws) : ws)) as [
+          WorkspaceTabState,
+          WorkspaceTabState,
+          WorkspaceTabState,
+        ]
+      );
+    },
+    []
+  );
+
+  const setIntakeItems = useCallback(
+    (action: React.SetStateAction<IntakeItem[]>) => {
+      const idx = activeTabIdxRef.current;
+      updateTab(idx, (ws) => ({
+        ...ws,
+        intakeItems: typeof action === 'function' ? action(ws.intakeItems) : action,
+      }));
+    },
+    [updateTab]
+  );
+
+  const setActiveIntakeId = useCallback(
+    (action: React.SetStateAction<string | null>) => {
+      const idx = activeTabIdxRef.current;
+      updateTab(idx, (ws) => ({
+        ...ws,
+        activeIntakeId: typeof action === 'function' ? action(ws.activeIntakeId) : action,
+      }));
+    },
+    [updateTab]
+  );
+
+  const setSheetItems = useCallback(
+    (action: React.SetStateAction<SheetSlotItem[]>) => {
+      const idx = activeTabIdxRef.current;
+      updateTab(idx, (ws) => ({
+        ...ws,
+        sheetItems: typeof action === 'function' ? action(ws.sheetItems) : action,
+      }));
+    },
+    [updateTab]
+  );
+
+  const setSheetSettings = useCallback(
+    (action: React.SetStateAction<SheetSettings>) => {
+      const idx = activeTabIdxRef.current;
+      updateTab(idx, (ws) => ({
+        ...ws,
+        sheetSettings: typeof action === 'function' ? action(ws.sheetSettings) : action,
+      }));
+    },
+    [updateTab]
+  );
 
   const [folderName, setFolderName] = useState<string | null>(null);
   const [isScanningFolder, setIsScanningFolder] = useState(false);
@@ -162,8 +262,12 @@ export default function App() {
   const [pdfRangeInput, setPdfRangeInput] = useState('1-4');
   const [isExtractingRange, setIsExtractingRange] = useState(false);
   const [counterOpen, setCounterOpen] = useState(false);
+  const [spreadModalOpen, setSpreadModalOpen] = useState(false);
+  const [printerToolsOpen, setPrinterToolsOpen] = useState(false);
   const [activePrintReceipt, setActivePrintReceipt] = useState<CounterReceiptData | null>(null);
+  const [activePrintRateCard, setActivePrintRateCard] = useState<CounterRateCardData | null>(null);
   const [isCalibrationPrint, setIsCalibrationPrint] = useState(false);
+  const [isNozzlePrint, setIsNozzlePrint] = useState(false);
   const [savedStamps, setSavedStamps] = useState<FormStampAsset[]>([]);
 
   const dirHandleRef = useRef<DirectoryPickerHandle | null>(null);
@@ -175,8 +279,13 @@ export default function App() {
   const [qrSessionId, setQrSessionId] = useState<string>(loadOrCreateQrSessionId);
   const [qrConnected, setQrConnected] = useState(false);
   const [qrReceivedCount, setQrReceivedCount] = useState(0);
+  const [beamedTexts, setBeamedTexts] = useState<BeamedTextMessage[]>([]);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(loadSoundChimeEnabled);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
   const processedQrFileIdsRef = useRef<Set<string>>(new Set());
   const inFlightQrFileIdsRef = useRef<Set<string>>(new Set());
+  const processedQrTextIdsRef = useRef<Set<string>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
@@ -189,8 +298,19 @@ export default function App() {
     }, 3200);
   }, []);
 
+  const handleToggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      saveSoundChimeEnabled(next);
+      if (next) playCounterChime();
+      return next;
+    });
+  }, []);
+
   const handlePrintReceipt = useCallback((receipt: CounterReceiptData) => {
     setIsCalibrationPrint(false);
+    setIsNozzlePrint(false);
+    setActivePrintRateCard(null);
     setActivePrintReceipt(receipt);
     const cleanup = () => setActivePrintReceipt(null);
     window.addEventListener('afterprint', cleanup, { once: true });
@@ -201,8 +321,24 @@ export default function App() {
     });
   }, []);
 
+  const handlePrintRateCard = useCallback((rateCard: CounterRateCardData) => {
+    setIsCalibrationPrint(false);
+    setIsNozzlePrint(false);
+    setActivePrintReceipt(null);
+    setActivePrintRateCard(rateCard);
+    const cleanup = () => setActivePrintRateCard(null);
+    window.addEventListener('afterprint', cleanup, { once: true });
+    requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        window.print();
+      }, 60);
+    });
+  }, []);
+
   const handlePrintCalibration = useCallback(() => {
     setActivePrintReceipt(null);
+    setActivePrintRateCard(null);
+    setIsNozzlePrint(false);
     setIsCalibrationPrint(true);
     const cleanup = () => setIsCalibrationPrint(false);
     window.addEventListener('afterprint', cleanup, { once: true });
@@ -211,6 +347,33 @@ export default function App() {
         window.print();
       }, 60);
     });
+  }, []);
+
+  const handlePrintNozzleStrip = useCallback(() => {
+    setActivePrintReceipt(null);
+    setActivePrintRateCard(null);
+    setIsCalibrationPrint(false);
+    setIsNozzlePrint(true);
+    const cleanup = () => setIsNozzlePrint(false);
+    window.addEventListener('afterprint', cleanup, { once: true });
+    requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        window.print();
+      }, 60);
+    });
+  }, []);
+
+  const handleBackupRestored = useCallback(() => {
+    const restoredSettings = loadSavedSettings();
+    setWorkspaces((prev) =>
+      prev.map((ws) => ({ ...ws, sheetSettings: restoredSettings })) as [
+        WorkspaceTabState,
+        WorkspaceTabState,
+        WorkspaceTabState,
+      ]
+    );
+    setLanguage(loadSavedLanguage());
+    setSoundEnabled(loadSoundChimeEnabled());
   }, []);
 
   const handleSaveStamp = useCallback(
@@ -232,7 +395,7 @@ export default function App() {
         setSheetSettings((s) => ({ ...s, layoutMode: targetLayout }));
       }
     },
-    []
+    [setSheetItems, setSheetSettings]
   );
 
   useEffect(() => {
@@ -412,6 +575,7 @@ export default function App() {
           if (files.length > 0) {
             const created = await ingestFiles(files, 'folder', false);
             if (created[0]) setActiveIntakeId(created[0].id);
+            if (soundEnabledRef.current) playCounterChime();
             showToast(
               language === 'hi'
                 ? `${files.length} नई फ़ाइल ऑटो-लोड हुई: ${files[0].name}`
@@ -882,7 +1046,9 @@ export default function App() {
     }
     processedQrFileIdsRef.current.clear();
     inFlightQrFileIdsRef.current.clear();
+    processedQrTextIdsRef.current.clear();
     setQrReceivedCount(0);
+    setBeamedTexts([]);
     setQrConnected(false);
     setQrSessionId(next);
     showToast(
@@ -890,8 +1056,39 @@ export default function App() {
     );
   }, [showToast, language]);
 
+  const handleCopyBeamedText = useCallback(
+    async (text: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(
+          language === 'hi' ? 'टेक्स्ट क्लिपबोर्ड में कॉपी हो गया' : 'Copied phone text to clipboard'
+        );
+      } catch {
+        showToast(language === 'hi' ? 'क्लिपबोर्ड पर कॉपी नहीं हो सका' : 'Could not copy automatically');
+      }
+    },
+    [showToast, language]
+  );
+
   useEffect(() => {
     let disposed = false;
+
+    const handleIncomingQrText = (txt: { id: string; text: string; timestamp: number }) => {
+      if (disposed || processedQrTextIdsRef.current.has(txt.id)) return;
+      processedQrTextIdsRef.current.add(txt.id);
+      setBeamedTexts((prev) =>
+        [{ id: txt.id, text: txt.text, timestamp: txt.timestamp }, ...prev].slice(0, 30)
+      );
+      if (soundEnabledRef.current) playCounterChime();
+      showToast(
+        language === 'hi'
+          ? 'फ़ोन से नया टेक्स्ट/लिंक प्राप्त हुआ (QR Drop में कॉपी करें)'
+          : 'Received text/link from phone (open QR Drop to copy)'
+      );
+      fetch(`/api/qr/${encodeURIComponent(qrSessionId)}/text/${encodeURIComponent(txt.id)}`, {
+        method: 'DELETE',
+      }).catch(() => {});
+    };
 
     const pullQrFileMeta = async (meta: {
       id: string;
@@ -924,6 +1121,7 @@ export default function App() {
         );
         if (disposed) return;
 
+        if (soundEnabledRef.current) playCounterChime();
         setQrReceivedCount((c) => c + 1);
         if (created[0]) setActiveIntakeId(created[0].id);
         setViewMode('workspace');
@@ -948,6 +1146,7 @@ export default function App() {
         const payload = JSON.parse(event.data) as {
           type: string;
           file?: { id: string; name: string; mimeType: string; size: number; timestamp: number };
+          textEntry?: { id: string; text: string; timestamp: number };
         };
         if (payload.type === 'connected') {
           setQrConnected(true);
@@ -955,6 +1154,9 @@ export default function App() {
         }
         if (payload.type === 'file' && payload.file) {
           await pullQrFileMeta(payload.file);
+        }
+        if (payload.type === 'text' && payload.textEntry) {
+          handleIncomingQrText(payload.textEntry);
         }
       } catch {
         // Ignore malformed event
@@ -982,9 +1184,17 @@ export default function App() {
             size: number;
             timestamp: number;
           }>;
+          texts?: Array<{
+            id: string;
+            text: string;
+            timestamp: number;
+          }>;
         };
         for (const fileMeta of data.files || []) {
           await pullQrFileMeta(fileMeta);
+        }
+        for (const txtMeta of data.texts || []) {
+          handleIncomingQrText(txtMeta);
         }
       } catch {
         // Ignore transient network interruption
@@ -996,7 +1206,7 @@ export default function App() {
       window.clearInterval(pollTimer);
       es.close();
     };
-  }, [qrSessionId, ingestFiles, showToast, language]);
+  }, [qrSessionId, ingestFiles, setActiveIntakeId, showToast, language]);
 
   const activeIntakeItem = useMemo(
     () => intakeItems.find((i) => i.id === activeIntakeId) || null,
@@ -1146,7 +1356,17 @@ export default function App() {
   // Counter Keyboard Shortcuts (↑/↓ select photo, Enter crop/add, Ctrl+Enter add, Ctrl+P print)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (qrOpen || pendingPdfUnlock || pendingPdfRange || counterOpen) return;
+      if (
+        qrOpen ||
+        pendingPdfUnlock ||
+        pendingPdfRange ||
+        counterOpen ||
+        spreadModalOpen ||
+        printerToolsOpen ||
+        cameraModalOpen
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const isEditable =
         target &&
@@ -1202,9 +1422,13 @@ export default function App() {
     pendingPdfUnlock,
     pendingPdfRange,
     counterOpen,
+    spreadModalOpen,
+    printerToolsOpen,
+    cameraModalOpen,
     sheetItems.length,
     intakeItems,
     activeIntakeId,
+    setActiveIntakeId,
   ]);
 
   const inStudioMode = viewMode === 'workspace' || viewMode === 'sheet';
@@ -1375,6 +1599,109 @@ export default function App() {
           </button>
         </div>
 
+        {/* 3-Tab Counter Workspace Strip ("Hold Customer A, Print Customer B") */}
+        {inStudioMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#F1F5F9]/85 px-4 py-1.5 text-xs">
+            <div className="flex items-center gap-1.5 overflow-x-auto">
+              <span className="hidden text-[11px] font-semibold uppercase tracking-wide text-[#64748B] sm:inline mr-1">
+                {language === 'hi' ? 'काउंटर टैब:' : 'Counter Tabs:'}
+              </span>
+              {([0, 1, 2] as const).map((idx) => {
+                const ws = workspaces[idx];
+                const isActive = activeTabIdx === idx;
+                const photoCount = ws.intakeItems.length;
+                const slotCount = ws.sheetItems.length;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setActiveTabIdx(idx)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      isActive
+                        ? 'border-[#1D4ED8] bg-white text-[#1D4ED8] shadow-xs'
+                        : 'border-transparent bg-transparent text-[#475569] hover:border-[#CBD5E1] hover:bg-white/70 hover:text-[#0F172A]'
+                    }`}
+                  >
+                    <span>
+                      {language === 'hi' ? `ग्राहक ${idx + 1}` : `Customer ${idx + 1}`}
+                    </span>
+                    {(photoCount > 0 || slotCount > 0) && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                          isActive
+                            ? 'bg-[#EFF6FF] text-[#1D4ED8]'
+                            : 'bg-[#E2E8F0] text-[#334155]'
+                        }`}
+                      >
+                        {photoCount > 0 ? `${photoCount}F` : ''}
+                        {photoCount > 0 && slotCount > 0 ? ' · ' : ''}
+                        {slotCount > 0 ? `${slotCount}S` : ''}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleSound}
+                title={
+                  language === 'hi'
+                    ? 'नई QR या फ़ोल्डर फ़ोटो आने पर अलर्ट ध्वनि'
+                    : 'Alert sound chime on incoming QR or folder file'
+                }
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  soundEnabled
+                    ? 'border-[#16A34A]/35 bg-[#F0FDF4] text-[#15803D]'
+                    : 'border-[#CBD5E1] bg-white text-[#64748B] hover:text-[#0F172A]'
+                }`}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="h-3.5 w-3.5" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {soundEnabled
+                    ? language === 'hi'
+                      ? 'साउंड चालू'
+                      : 'Chime On'
+                    : language === 'hi'
+                    ? 'म्यूट'
+                    : 'Muted'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSpreadModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:border-[#1D4ED8]/40 hover:bg-[#EFF6FF] hover:text-[#1D4ED8] whitespace-nowrap"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                {t.passbookSpreadBtn}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPrinterToolsOpen(true)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  sheetSettings.mirrorMode
+                    ? 'border-[#D97706]/50 bg-[#FEF3C7] text-[#92400E]'
+                    : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:border-[#1D4ED8]/40 hover:bg-[#EFF6FF] hover:text-[#1D4ED8]'
+                }`}
+              >
+                <Wrench className="h-3.5 w-3.5" />
+                {t.printerToolsBtn}
+                {sheetSettings.mirrorMode && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Main View Router */}
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
           {viewMode === 'home' ? (
@@ -1411,6 +1738,7 @@ export default function App() {
                 onBrowseFiles={(files) => handleBrowseFileList(files, 'drop', false)}
                 onOpenCamera={() => setCameraModalOpen(true)}
                 onOpenQR={() => setQrOpen(true)}
+                onOpenSpreadAligner={() => setSpreadModalOpen(true)}
                 onLoadSample={handleLoadSample}
                 onAutoStackTopTwo={handleAutoStackTopTwo}
                 onBatchProcessAll={handleBatchProcessAll}
@@ -1439,6 +1767,8 @@ export default function App() {
                 }
                 onUpdateItemCopies={handleUpdateItemCopies}
                 onOpenFullSheet={() => setViewMode('sheet')}
+                onOpenPrinterTools={() => setPrinterToolsOpen(true)}
+                onOpenSpreadAligner={() => setSpreadModalOpen(true)}
                 onAddGeneratedSheetItem={handleAddGeneratedSheetItem}
                 onPrintCalibration={handlePrintCalibration}
                 onSwapFirstTwo={() =>
@@ -1465,6 +1795,8 @@ export default function App() {
               language={language}
               onUpdateSettings={(patch) => setSheetSettings((prev) => ({ ...prev, ...patch }))}
               onUpdateItemCopies={handleUpdateItemCopies}
+              onOpenPrinterTools={() => setPrinterToolsOpen(true)}
+              onOpenSpreadAligner={() => setSpreadModalOpen(true)}
               onAddGeneratedSheetItem={handleAddGeneratedSheetItem}
               onPrintCalibration={handlePrintCalibration}
               onSwapFirstTwo={() =>
@@ -1682,6 +2014,7 @@ export default function App() {
           language={language}
           onClose={() => setCounterOpen(false)}
           onPrintReceipt={handlePrintReceipt}
+          onPrintRateCard={handlePrintRateCard}
           onNotify={showToast}
         />
 
@@ -1690,6 +2023,11 @@ export default function App() {
           sessionId={qrSessionId}
           connected={qrConnected}
           receivedCount={qrReceivedCount}
+          beamedTexts={beamedTexts}
+          soundEnabled={soundEnabled}
+          onToggleSound={handleToggleSound}
+          onCopyBeamedText={handleCopyBeamedText}
+          onClearBeamedTexts={() => setBeamedTexts([])}
           language={language}
           onResetSession={handleResetQrSession}
           onClose={() => setQrOpen(false)}
@@ -1701,6 +2039,33 @@ export default function App() {
           onClose={() => setCameraModalOpen(false)}
           onImportManual={handleCameraImportManual}
           onAutoStackAndPrint={handleCameraAutoStack}
+        />
+
+        <PassbookSpreadModal
+          isOpen={spreadModalOpen}
+          intakeItems={intakeItems}
+          language={language}
+          onAddSpreadToSheet={handleAddGeneratedSheetItem}
+          onNotify={showToast}
+          onClose={() => setSpreadModalOpen(false)}
+        />
+
+        <PrinterUtilitiesModal
+          isOpen={printerToolsOpen}
+          mirrorMode={sheetSettings.mirrorMode}
+          language={language}
+          onToggleMirrorOff={() => {
+            setSheetSettings((prev) => ({ ...prev, mirrorMode: false }));
+            showToast(
+              language === 'hi'
+                ? 'PVC मिरर मोड बंद हो गया (सामान्य प्रिंट)'
+                : 'Turned off PVC Mirror Mode (Normal print restored)'
+            );
+          }}
+          onPrintNozzleStrip={handlePrintNozzleStrip}
+          onBackupRestored={handleBackupRestored}
+          onNotify={showToast}
+          onClose={() => setPrinterToolsOpen(false)}
         />
       </div>
 
@@ -1735,6 +2100,161 @@ export default function App() {
               <div style={{ fontSize: '8.5pt', color: '#475569', marginTop: '2mm' }}>
                 CR80 ID Card Standard Width Box
               </div>
+            </div>
+          </div>
+        ) : isNozzlePrint ? (
+          <div
+            className="print-sheet-page bg-white text-[#0F172A]"
+            style={{ width: '210mm', height: '297mm', padding: '8mm', fontFamily: 'sans-serif' }}
+          >
+            <div
+              style={{
+                width: '72mm',
+                padding: '4mm',
+                border: '0.35mm solid #94A3B8',
+                borderRadius: '2mm',
+              }}
+            >
+              <div style={{ fontSize: '8.5pt', fontWeight: 700, marginBottom: '2.5mm' }}>
+                PrintDuniya — Scrap-Corner Nozzle Strip
+              </div>
+              <div style={{ display: 'flex', gap: '2mm', marginBottom: '3mm' }}>
+                {[
+                  { label: 'C', color: '#00AEEF' },
+                  { label: 'M', color: '#EC008C' },
+                  { label: 'Y', color: '#FFF200', darkText: true },
+                  { label: 'K', color: '#0F172A' },
+                ].map((ink) => (
+                  <div key={ink.label} style={{ flex: 1, textAlign: 'center' }}>
+                    <div
+                      style={{
+                        height: '8mm',
+                        backgroundColor: ink.color,
+                        border: '0.2mm solid #475569',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '7.5pt',
+                        fontWeight: 700,
+                        color: ink.darkText ? '#0F172A' : '#FFFFFF',
+                      }}
+                    >
+                      {ink.label}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {[0, 1, 2, 3].map((row) => (
+                <div
+                  key={row}
+                  style={{
+                    height: '2.2mm',
+                    borderBottom: '0.45mm solid #0F172A',
+                    marginBottom: '1.2mm',
+                    marginLeft: `${row * 3}mm`,
+                  }}
+                />
+              ))}
+              <div style={{ fontSize: '6.5pt', color: '#475569', marginTop: '2mm' }}>
+                Check solid blocks & unbroken lines. Feed scrap A4 corner top-left.
+              </div>
+            </div>
+          </div>
+        ) : activePrintRateCard ? (
+          <div
+            className="print-sheet-page bg-white text-[#0F172A]"
+            style={{ width: '210mm', minHeight: '296mm', padding: '16mm', fontFamily: 'sans-serif' }}
+          >
+            <div
+              style={{
+                borderBottom: '2px solid #0F172A',
+                paddingBottom: '6mm',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-end',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '22pt', fontWeight: 800, letterSpacing: '-0.02em' }}>
+                  {activePrintRateCard.shopName || 'PrintDuniya'}
+                </div>
+                <div style={{ fontSize: '11pt', color: '#1D4ED8', fontWeight: 700, marginTop: '1mm' }}>
+                  OFFICIAL SERVICE RATE CARD / रेट लिस्ट
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', fontSize: '10pt', color: '#334155', lineHeight: 1.5 }}>
+                {activePrintRateCard.phone && (
+                  <div>
+                    <strong>Mob:</strong> {activePrintRateCard.phone}
+                  </div>
+                )}
+                {activePrintRateCard.upiId && (
+                  <div>
+                    <strong>UPI Pay:</strong> {activePrintRateCard.upiId}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <table
+              style={{
+                width: '100%',
+                borderCollapse: 'collapse',
+                marginTop: '8mm',
+                fontSize: '12pt',
+              }}
+            >
+              <thead>
+                <tr style={{ backgroundColor: '#F1F5F9', borderBottom: '1.5px solid #0F172A' }}>
+                  <th style={{ padding: '4mm 3mm', textAlign: 'left', width: '12%' }}>#</th>
+                  <th style={{ padding: '4mm 3mm', textAlign: 'left', width: '64%' }}>
+                    Service / सेवा का नाम
+                  </th>
+                  <th style={{ padding: '4mm 3mm', textAlign: 'right', width: '24%' }}>Rate (₹)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activePrintRateCard.services.map((srv, idx) => (
+                  <tr
+                    key={srv.id}
+                    style={{
+                      borderBottom: '1px solid #CBD5E1',
+                      backgroundColor: idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF',
+                    }}
+                  >
+                    <td style={{ padding: '3.5mm 3mm', color: '#64748B', fontWeight: 600 }}>
+                      {idx + 1}
+                    </td>
+                    <td style={{ padding: '3.5mm 3mm', fontWeight: 600 }}>{srv.name}</td>
+                    <td
+                      style={{
+                        padding: '3.5mm 3mm',
+                        textAlign: 'right',
+                        fontWeight: 800,
+                        fontSize: '13pt',
+                      }}
+                    >
+                      ₹{srv.price}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div
+              style={{
+                marginTop: '10mm',
+                padding: '4mm',
+                border: '1px dashed #94A3B8',
+                borderRadius: '4px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: '9.5pt',
+                color: '#475569',
+              }}
+            >
+              <span>Fast Document Clean, Passport Photos, PVC Cards & Online Form Assistance</span>
+              <span>Thank You / धन्यवाद</span>
             </div>
           </div>
         ) : activePrintReceipt ? (

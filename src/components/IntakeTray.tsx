@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Camera,
   FolderOpen,
   ImagePlus,
@@ -31,6 +32,7 @@ interface IntakeTrayProps {
   onBrowseFiles: (files: FileList) => void;
   onOpenCamera: () => void;
   onOpenQR: () => void;
+  onOpenSpreadAligner?: () => void;
   onLoadSample: () => void;
   onAutoStackTopTwo: () => void;
   onBatchProcessAll: (targetItems: IntakeItem[]) => void;
@@ -90,6 +92,7 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
   onBrowseFiles,
   onOpenCamera,
   onOpenQR,
+  onOpenSpreadAligner,
   onLoadSample,
   onAutoStackTopTwo,
   onBatchProcessAll,
@@ -255,6 +258,21 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
                   : `${copy.batchAll} (${Math.min(filteredItems.length, 20)})`}
               </button>
             </div>
+          )}
+          {onOpenSpreadAligner && (
+            <button
+              type="button"
+              onClick={onOpenSpreadAligner}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#1D4ED8]/40 hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition-colors whitespace-nowrap"
+              title={
+                isHi
+                  ? 'बैंक पासबुक या 2-पेज सर्टिफिकेट को सीधा जोड़ें'
+                  : 'Align 2 pages of Bank Passbook or Certificate onto 1 sheet'
+              }
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
+              {copy.passbookSpreadBtn}
+            </button>
           )}
         </div>
 

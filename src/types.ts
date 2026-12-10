@@ -122,8 +122,24 @@ export interface SheetSettings {
   passportMarginMm?: number;
   labelsPerPage: 12 | 24;
   printerScalePercent: number; // 92 to 108 (100 = 1:1 exact mm)
+  pvcTrayEnabled?: boolean;
+  pvcNudgeXMm?: number; // -5 to +5 mm
+  pvcNudgeYMm?: number; // -5 to +5 mm
   watermarkText: string;
   duplexPass: DuplexPass;
+}
+
+export interface BeamedTextMessage {
+  id: string;
+  text: string;
+  timestamp: number;
+}
+
+export interface CounterRateCardData {
+  shopName: string;
+  phone?: string;
+  upiId?: string;
+  services: CounterServiceItem[];
 }
 
 export interface CounterServiceItem {

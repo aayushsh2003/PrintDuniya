@@ -17,6 +17,7 @@ import {
 import type {
   AadhaarCardholderInfo,
   AppLanguage,
+  CounterRateCardData,
   CounterReceiptData,
   CounterSaleRecord,
   CounterServiceItem,
@@ -29,6 +30,7 @@ interface CounterBillingModalProps {
   language?: AppLanguage;
   onClose: () => void;
   onPrintReceipt: (receipt: CounterReceiptData) => void;
+  onPrintRateCard?: (rateCard: CounterRateCardData) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -93,6 +95,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
   language = 'en',
   onClose,
   onPrintReceipt,
+  onPrintRateCard,
   onNotify,
 }) => {
   const [services, setServices] = useState<CounterServiceItem[]>(loadRates);
@@ -111,6 +114,13 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
   const [customerMaskedUid, setCustomerMaskedUid] = useState('');
   const [lastReceipt, setLastReceipt] = useState<CounterReceiptData | null>(null);
   const isHi = language === 'hi';
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setServices(loadRates());
+    setSales(loadTodaySales());
+    setShopProfile(loadShopProfile());
+  }, [isOpen]);
 
   useEffect(() => {
     try {
@@ -314,7 +324,29 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
               {todayTotals.upi})
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onPrintRateCard && (
+              <button
+                type="button"
+                onClick={() =>
+                  onPrintRateCard({
+                    shopName: shopProfile.shopName.trim() || 'PrintDuniya Counter',
+                    phone: shopProfile.phone?.trim() || undefined,
+                    upiId: shopProfile.upiId.trim() || undefined,
+                    services,
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                title={
+                  isHi
+                    ? 'दुकान पर चिपकाने के लिए प्रिंटेबल A4 रेट लिस्ट प्रिंट करें'
+                    : 'Print an A4 wall-ready Shop Rate Card poster from your service prices'
+                }
+              >
+                <Printer className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                {isHi ? 'रेट कार्ड' : 'Rate Card'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setEditingShop((s) => !s)}
@@ -358,10 +390,10 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
         </div>
 
         {editingShop && (
-          <div className="grid grid-cols-1 gap-2 border-b border-[#E2E8F0] bg-[#EFF6FF]/60 px-5 py-2.5 text-xs sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 border-b border-[#E2E8F0] bg-[#EFF6FF]/60 px-5 py-2.5 text-xs sm:grid-cols-3">
             <input
               type="text"
-              placeholder={isHi ? 'दुकान का नाम (रसीद पर छपेगा)' : 'Shop Name (on printed receipt)'}
+              placeholder={isHi ? 'दुकान का नाम (रसीद पर छपेगा)' : 'Shop Name (receipt & rate card)'}
               value={shopProfile.shopName}
               onChange={(e) => setShopProfile((p) => ({ ...p, shopName: e.target.value }))}
               className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
@@ -371,6 +403,13 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
               placeholder={isHi ? 'दुकान UPI ID (जैसे 98xxxxxxxx@ybl)' : 'Shop UPI ID (e.g. 98xxxxxxxx@ybl)'}
               value={shopProfile.upiId}
               onChange={(e) => setShopProfile((p) => ({ ...p, upiId: e.target.value }))}
+              className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+            />
+            <input
+              type="text"
+              placeholder={isHi ? 'मोबाइल नं. (रेट कार्ड पर)' : 'Shop Phone (on Rate Card)'}
+              value={shopProfile.phone || ''}
+              onChange={(e) => setShopProfile((p) => ({ ...p, phone: e.target.value }))}
               className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
             />
           </div>

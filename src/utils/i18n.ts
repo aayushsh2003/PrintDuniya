@@ -49,6 +49,9 @@ export const UI_COPY: Record<
     compressPdf: string;
     labelsBtn: string;
     passportSheetBtn: string;
+    passbookSpreadBtn: string;
+    printerToolsBtn: string;
+    rateCardBtn: string;
   }
 > = {
   en: {
@@ -98,6 +101,9 @@ export const UI_COPY: Record<
     compressPdf: 'PDF ≤ Size',
     labelsBtn: 'Make Label',
     passportSheetBtn: 'Passport Sheet',
+    passbookSpreadBtn: 'Passbook Spread',
+    printerToolsBtn: 'Printer & File Tools',
+    rateCardBtn: 'Rate Card',
   },
   hi: {
     navHome: 'होम',
@@ -146,5 +152,8 @@ export const UI_COPY: Record<
     compressPdf: 'PDF ≤ साइज़',
     labelsBtn: 'लेबल बनाएं',
     passportSheetBtn: 'पासपोर्ट शीट',
+    passbookSpreadBtn: 'पासबुक स्प्रेड',
+    printerToolsBtn: 'प्रिंटर व फ़ाइल टूल्स',
+    rateCardBtn: 'रेट कार्ड',
   },
 };
