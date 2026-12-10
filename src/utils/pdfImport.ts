@@ -8,26 +8,101 @@ export interface ExtractedPdfPage {
   blob: Blob;
 }
 
+export class PdfPasswordRequiredError extends Error {
+  incorrectPassword: boolean;
+  constructor(incorrectPassword = false) {
+    super(incorrectPassword ? 'Incorrect PDF password' : 'PDF is password-protected');
+    this.name = 'PdfPasswordRequiredError';
+    this.incorrectPassword = incorrectPassword;
+  }
+}
+
+export function parsePageRangeInput(input: string, totalPages: number): number[] {
+  const cleaned = input.trim();
+  if (!cleaned) return [];
+  const chosen = new Set<number>();
+  const parts = cleaned.split(/[,\s]+/).filter(Boolean);
+  for (const part of parts) {
+    if (/^\d+$/.test(part)) {
+      const p = Number(part);
+      if (p >= 1 && p <= totalPages) chosen.add(p);
+    } else if (/^(\d+)-(\d+)$/.test(part)) {
+      const [, aStr, bStr] = part.match(/^(\d+)-(\d+)$/)!;
+      const start = Math.max(1, Math.min(Number(aStr), Number(bStr)));
+      const end = Math.min(totalPages, Math.max(Number(aStr), Number(bStr)));
+      for (let p = start; p <= end && chosen.size < 32; p++) {
+        chosen.add(p);
+      }
+    }
+    if (chosen.size >= 32) break;
+  }
+  return Array.from(chosen).sort((a, b) => a - b);
+}
+
+export async function inspectPdfPageCount(
+  pdfBlob: Blob,
+  password?: string
+): Promise<number> {
+  const bytes = new Uint8Array(await pdfBlob.arrayBuffer());
+  const loadingTask = pdfjsLib.getDocument({
+    data: bytes,
+    password: password || undefined,
+  });
+  let pdf: pdfjsLib.PDFDocumentProxy;
+  try {
+    pdf = await loadingTask.promise;
+    return pdf.numPages;
+  } catch (err) {
+    const e = err as { name?: string; code?: number };
+    if (e?.name === 'PasswordException') {
+      throw new PdfPasswordRequiredError(e.code === 2);
+    }
+    throw err;
+  } finally {
+    await loadingTask.destroy().catch(() => {});
+  }
+}
+
 /**
- * Renders pages of a customer PDF document (e.g. Aadhaar/PAN/scanned form) into
- * crisp JPEG blobs sequentially so memory remains bounded on 2 GB RAM PCs.
+ * Renders selected pages of a customer PDF document (including password-protected
+ * e-Aadhaar / e-PAN / bank statements) into crisp JPEG blobs sequentially so
+ * memory remains bounded on 2 GB RAM PCs.
  */
 export async function extractPdfPagesAsImages(
   pdfBlob: Blob,
   fileName: string,
   maxPages = 8,
-  maxDim = 1800
+  maxDim = 1800,
+  password?: string,
+  selectedPages?: number[]
 ): Promise<ExtractedPdfPage[]> {
   const bytes = new Uint8Array(await pdfBlob.arrayBuffer());
-  const loadingTask = pdfjsLib.getDocument({ data: bytes });
-  const pdf = await loadingTask.promise;
+  const loadingTask = pdfjsLib.getDocument({
+    data: bytes,
+    password: password || undefined,
+  });
+
+  let pdf: pdfjsLib.PDFDocumentProxy;
+  try {
+    pdf = await loadingTask.promise;
+  } catch (err) {
+    await loadingTask.destroy().catch(() => {});
+    const e = err as { name?: string; code?: number };
+    if (e?.name === 'PasswordException') {
+      throw new PdfPasswordRequiredError(e.code === 2);
+    }
+    throw err;
+  }
 
   const baseName = fileName.replace(/\.pdf$/i, '') || 'Document';
-  const total = Math.min(pdf.numPages, maxPages);
+  const pageList =
+    selectedPages && selectedPages.length > 0
+      ? selectedPages.filter((p) => p >= 1 && p <= pdf.numPages).slice(0, 32)
+      : Array.from({ length: Math.min(pdf.numPages, maxPages) }, (_, idx) => idx + 1);
   const pages: ExtractedPdfPage[] = [];
 
   try {
-    for (let pageNum = 1; pageNum <= total; pageNum++) {
+    for (const pageNum of pageList) {
       const page = await pdf.getPage(pageNum);
       const baseViewport = page.getViewport({ scale: 1 });
       const targetScale = Math.min(

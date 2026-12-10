@@ -13,19 +13,26 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   AspectRatioMode,
   CleanedDocument,
   Corners,
   FilterAdjustments,
   FilterPreset,
   IntakeItem,
+  PassportBgMode,
+  PassportStudioOptions,
   Point,
 } from '../types';
+import { UI_COPY } from '../utils/i18n';
 import {
   DEFAULT_ADJUSTMENTS,
   FULL_CORNERS,
   applyDocumentClean,
+  applyPassportEnhancements,
   buildEdgeMap,
+  canvasToTransparentSignatureBlob,
+  compressCanvasToTargetKb,
   detectDocumentCorners,
   loadWorkingCanvas,
   snapPointToEdge,
@@ -36,21 +43,47 @@ import {
 
 interface CropCleanWorkspaceProps {
   activeItem: IntakeItem | null;
+  language?: AppLanguage;
+  actionSignal?: { type: 'advance' | 'add'; seq: number } | null;
   onAddToSheet: (doc: CleanedDocument, slotHint?: 'front' | 'back' | 'append') => void;
   onOpenFolder: () => void;
   onLoadSample: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 type StageMode = 'crop' | 'clean';
 
 const CORNER_LABELS = ['TL', 'TR', 'BR', 'BL'] as const;
+const EAADHAAR_CORNERS: Corners = [
+  { x: 0.06, y: 0.64 },
+  { x: 0.94, y: 0.64 },
+  { x: 0.94, y: 0.95 },
+  { x: 0.06, y: 0.95 },
+];
+const EPAN_CORNERS: Corners = [
+  { x: 0.08, y: 0.69 },
+  { x: 0.92, y: 0.69 },
+  { x: 0.92, y: 0.95 },
+  { x: 0.08, y: 0.95 },
+];
+const DEFAULT_PASSPORT_OPTS: PassportStudioOptions = {
+  bgMode: 'keep',
+  addBorder: false,
+  faceBoost: false,
+  nameText: '',
+  dopText: '',
+};
 
 export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
   activeItem,
+  language = 'en',
+  actionSignal = null,
   onAddToSheet,
   onOpenFolder,
   onLoadSample,
+  onNotify,
 }) => {
+  const copy = UI_COPY[language];
   const [stage, setStage] = useState<StageMode>('crop');
   const [rotation, setRotation] = useState(0);
   const [straightenDeg, setStraightenDeg] = useState(0);
@@ -62,6 +95,12 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
 
+  const [kbMenuOpen, setKbMenuOpen] = useState(false);
+  const [customKb, setCustomKb] = useState(50);
+  const [cardPresetOpen, setCardPresetOpen] = useState(false);
+  const [passportPanelOpen, setPassportPanelOpen] = useState(false);
+  const [passportOpts, setPassportOpts] = useState<PassportStudioOptions>(DEFAULT_PASSPORT_OPTS);
+
   const [preset, setPreset] = useState<FilterPreset>('auto');
   const [adjustments, setAdjustments] = useState<FilterAdjustments>(DEFAULT_ADJUSTMENTS);
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
@@ -70,7 +109,8 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     startPt: Point;
     startCorners: Corners;
   } | null>(null);
-  const [showOriginalClean, setShowOriginalClean] = useState(false);
+  const [wipeEnabled, setWipeEnabled] = useState(false);
+  const [wipePercent, setWipePercent] = useState(50);
 
   const workingCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const warpedPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -78,6 +118,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
 
   const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cleanCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rawWipeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -106,7 +147,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
 
     setIsLoading(true);
     setStage('crop');
-    setShowOriginalClean(false);
+    setWipeEnabled(false);
 
     loadWorkingCanvas(activeItem.file, rotation, 1100, straightenDeg, flipHorizontal)
       .then(({ canvas, origWidth, origHeight }) => {
@@ -144,6 +185,8 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     setAspectMode('auto');
     setPreset('auto');
     setAdjustments(DEFAULT_ADJUSTMENTS);
+    setPassportOpts(DEFAULT_PASSPORT_OPTS);
+    setPassportPanelOpen(false);
   }, [activeItem?.id]);
 
   useEffect(() => {
@@ -162,20 +205,30 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     const outCanvas = cleanCanvasRef.current;
     if (!warped || !outCanvas) return;
 
-    const result = showOriginalClean
-      ? warped
-      : applyDocumentClean(warped, preset, adjustments);
+    const cleaned = applyDocumentClean(warped, preset, adjustments);
+    const enhanced = applyPassportEnhancements(cleaned, passportOpts);
 
-    outCanvas.width = result.width;
-    outCanvas.height = result.height;
+    outCanvas.width = enhanced.width;
+    outCanvas.height = enhanced.height;
     const ctx = outCanvas.getContext('2d');
-    ctx?.drawImage(result, 0, 0);
+    ctx?.drawImage(enhanced, 0, 0);
 
-    if (result !== warped) {
-      result.width = 0;
-      result.height = 0;
+    if (wipeEnabled && rawWipeCanvasRef.current) {
+      const rw = rawWipeCanvasRef.current;
+      rw.width = warped.width;
+      rw.height = warped.height;
+      rw.getContext('2d')?.drawImage(warped, 0, 0);
     }
-  }, [preset, adjustments, showOriginalClean]);
+
+    if (enhanced !== cleaned && enhanced !== warped) {
+      enhanced.width = 0;
+      enhanced.height = 0;
+    }
+    if (cleaned !== warped) {
+      cleaned.width = 0;
+      cleaned.height = 0;
+    }
+  }, [preset, adjustments, passportOpts, wipeEnabled]);
 
   useEffect(() => {
     if (stage === 'clean') {
@@ -295,78 +348,140 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     [aspectMode, corners, stage, renderCleanPreview]
   );
 
+  const buildFinalHiResCanvas = async (maxDim = 2200) => {
+    if (!activeItem) return null;
+    const warpedHi = await warpPerspectiveFromBlob(
+      activeItem.file,
+      corners,
+      rotation,
+      maxDim,
+      straightenDeg,
+      flipHorizontal,
+      aspectMode
+    );
+    const cleanedHi = applyDocumentClean(warpedHi, preset, adjustments);
+    const enhancedHi = applyPassportEnhancements(cleanedHi, passportOpts);
+    return { warpedHi, cleanedHi, enhancedHi };
+  };
+
+  const cleanupCanvasSet = (set: {
+    warpedHi: HTMLCanvasElement;
+    cleanedHi: HTMLCanvasElement;
+    enhancedHi: HTMLCanvasElement;
+  }) => {
+    const { warpedHi, cleanedHi, enhancedHi } = set;
+    if (enhancedHi !== cleanedHi && enhancedHi !== warpedHi) {
+      enhancedHi.width = 0;
+      enhancedHi.height = 0;
+    }
+    if (cleanedHi !== warpedHi) {
+      cleanedHi.width = 0;
+      cleanedHi.height = 0;
+    }
+    warpedHi.width = 0;
+    warpedHi.height = 0;
+  };
+
   const commitToSheet = async (slotHint: 'front' | 'back' | 'append') => {
     if (!activeItem) return;
     setIsProcessing(true);
     try {
-      const warpedHi = await warpPerspectiveFromBlob(
-        activeItem.file,
-        corners,
-        rotation,
-        2200,
-        straightenDeg,
-        flipHorizontal,
-        aspectMode
-      );
-      const cleanedHi = applyDocumentClean(warpedHi, preset, adjustments);
+      const built = await buildFinalHiResCanvas(2200);
+      if (!built) return;
+      const { enhancedHi } = built;
 
-      const dataUrl = cleanedHi.toDataURL('image/jpeg', 0.92);
+      const dataUrl = enhancedHi.toDataURL('image/jpeg', 0.92);
       const doc: CleanedDocument = {
         id: `${activeItem.id}_${Date.now()}`,
         sourceId: activeItem.id,
         name: activeItem.name,
         dataUrl,
-        width: cleanedHi.width,
-        height: cleanedHi.height,
-        aspectRatio: cleanedHi.width / Math.max(1, cleanedHi.height),
+        width: enhancedHi.width,
+        height: enhancedHi.height,
+        aspectRatio: enhancedHi.width / Math.max(1, enhancedHi.height),
         preset,
         createdAt: Date.now(),
       };
 
-      warpedHi.width = 0;
-      warpedHi.height = 0;
-      if (cleanedHi !== warpedHi) {
-        cleanedHi.width = 0;
-        cleanedHi.height = 0;
-      }
-
+      cleanupCanvasSet(built);
       onAddToSheet(doc, slotHint);
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const handleDownloadSinglePng = async () => {
+  const handleDownloadSinglePng = async (transparentSig = false) => {
     if (!activeItem) return;
     setIsProcessing(true);
     try {
-      const warpedHi = await warpPerspectiveFromBlob(
-        activeItem.file,
-        corners,
-        rotation,
-        2200,
-        straightenDeg,
-        flipHorizontal,
-        aspectMode
-      );
-      const cleanedHi = applyDocumentClean(warpedHi, preset, adjustments);
-      const url = cleanedHi.toDataURL('image/png');
+      const built = await buildFinalHiResCanvas(2200);
+      if (!built) return;
+      const { enhancedHi } = built;
+      let url: string;
+      let revokeAfter = false;
+      if (transparentSig) {
+        const blob = await canvasToTransparentSignatureBlob(enhancedHi);
+        url = URL.createObjectURL(blob);
+        revokeAfter = true;
+      } else {
+        url = enhancedHi.toDataURL('image/png');
+      }
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${activeItem.name.replace(/\.[^.]+$/, '')}_cleaned.png`;
+      a.download = `${activeItem.name.replace(/\.[^.]+$/, '')}${
+        transparentSig ? '_signature_transparent.png' : '_cleaned.png'
+      }`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      warpedHi.width = 0;
-      warpedHi.height = 0;
-      if (cleanedHi !== warpedHi) {
-        cleanedHi.width = 0;
-        cleanedHi.height = 0;
-      }
+      if (revokeAfter) setTimeout(() => URL.revokeObjectURL(url), 4000);
+      onNotify?.(transparentSig ? 'Saved transparent signature PNG' : 'Saved cleaned PNG');
+      cleanupCanvasSet(built);
     } finally {
       setIsProcessing(false);
     }
   };
+
+  const handleDownloadTargetKb = async (targetKb: number) => {
+    if (!activeItem) return;
+    setKbMenuOpen(false);
+    setIsProcessing(true);
+    try {
+      const built = await buildFinalHiResCanvas(1600);
+      if (!built) return;
+      const { enhancedHi } = built;
+      const { blob, actualKb } = await compressCanvasToTargetKb(enhancedHi, targetKb);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${activeItem.name.replace(/\.[^.]+$/, '')}_${actualKb}KB.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      onNotify?.(`Saved ${actualKb} KB JPEG (target ≤ ${targetKb} KB)`);
+      cleanupCanvasSet(built);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Triggered by global keyboard shortcuts (Enter / Ctrl+Enter) in App.tsx
+  const lastSignalSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!actionSignal || actionSignal.seq === lastSignalSeqRef.current || !activeItem) return;
+    lastSignalSeqRef.current = actionSignal.seq;
+    if (actionSignal.type === 'advance') {
+      if (stage === 'crop') {
+        handleApplyCropToPreview();
+      } else {
+        commitToSheet('append');
+      }
+    } else if (actionSignal.type === 'add') {
+      commitToSheet('append');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionSignal, activeItem, stage]);
 
   if (!activeItem) {
     return (
@@ -431,7 +546,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               }`}
             >
               <Crop className="h-3.5 w-3.5" />
-              1. Adjust Corners
+              {copy.adjustCorners}
             </button>
             <button
               type="button"
@@ -443,7 +558,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              2. Auto-Clean
+              {copy.autoClean}
             </button>
           </div>
           <span className="hidden truncate font-mono text-xs text-[#64748B] xl:inline tabular-nums">
@@ -468,8 +583,73 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 }}
                 className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
               >
-                Auto Corners
+                {copy.autoCorners}
               </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setCardPresetOpen((o) => !o)}
+                  className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
+                  title="Quick crop zones for Indian govt cards"
+                >
+                  Card Presets ▾
+                </button>
+                {cardPresetOpen && (
+                  <div className="absolute top-full right-0 z-30 mt-1.5 w-48 rounded-lg border border-[#E2E8F0] bg-white p-1.5 shadow-lg">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCorners(EAADHAAR_CORNERS);
+                        setAspectMode('id-cr80');
+                        setCardPresetOpen(false);
+                      }}
+                      className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                    >
+                      {copy.eAadhaarZone} (Bottom)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCorners(EPAN_CORNERS);
+                        setAspectMode('id-cr80');
+                        setCardPresetOpen(false);
+                      }}
+                      className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                    >
+                      e-PAN Card (Bottom)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAspectMode('id-cr80');
+                        if (workingCanvasRef.current) {
+                          setCorners(
+                            detectDocumentCorners(
+                              workingCanvasRef.current,
+                              edgeMapRef.current ?? undefined
+                            )
+                          );
+                        }
+                        setCardPresetOpen(false);
+                      }}
+                      className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                    >
+                      Voter / DL / Ayushman (CR80)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAspectMode('passport-35x45');
+                        setPassportPanelOpen(true);
+                        setCardPresetOpen(false);
+                      }}
+                      className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                    >
+                      Passport Photo (35×45 mm)
+                    </button>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setCorners(FULL_CORNERS)}
@@ -506,31 +686,106 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:opacity-60 whitespace-nowrap"
               >
                 <Check className="h-3.5 w-3.5" />
-                Crop &amp; Auto-Clean
+                {copy.cropAndClean}
               </button>
             </>
           ) : (
             <>
               <button
                 type="button"
-                onMouseDown={() => setShowOriginalClean(true)}
-                onMouseUp={() => setShowOriginalClean(false)}
-                onMouseLeave={() => setShowOriginalClean(false)}
-                onTouchStart={() => setShowOriginalClean(true)}
-                onTouchEnd={() => setShowOriginalClean(false)}
-                className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
+                onClick={() => setWipeEnabled((w) => !w)}
+                className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  wipeEnabled
+                    ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                    : 'border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#F8FAFC]'
+                }`}
               >
-                Hold to Compare
+                {copy.compareWipe}
               </button>
               <button
                 type="button"
-                onClick={handleDownloadSinglePng}
+                onClick={() => setPassportPanelOpen((p) => !p)}
+                className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  passportPanelOpen ||
+                  passportOpts.bgMode !== 'keep' ||
+                  passportOpts.faceBoost ||
+                  passportOpts.addBorder ||
+                  passportOpts.nameText.trim() ||
+                  passportOpts.dopText.trim()
+                    ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                    : 'border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                {copy.passportStudio}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDownloadSinglePng(false)}
                 disabled={isProcessing}
                 className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
                 Save PNG
               </button>
+              {preset === 'signature' && (
+                <button
+                  type="button"
+                  onClick={() => handleDownloadSinglePng(true)}
+                  disabled={isProcessing}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#059669]/40 bg-[#ECFDF5] px-2.5 py-1.5 text-xs font-medium text-[#047857] hover:bg-[#D1FAE5] whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {copy.saveTransparentPng}
+                </button>
+              )}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setKbMenuOpen((o) => !o)}
+                  disabled={isProcessing}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2.5 py-1.5 text-xs font-medium text-[#1D4ED8] hover:bg-[#DBEAFE] disabled:opacity-60 whitespace-nowrap"
+                  title="Compress JPEG under target KB for govt/exam forms"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {copy.saveKb}
+                </button>
+                {kbMenuOpen && (
+                  <div className="absolute top-full right-0 z-30 mt-1.5 w-52 rounded-lg border border-[#E2E8F0] bg-white p-2.5 shadow-lg">
+                    <p className="text-[11px] font-semibold text-[#0F172A]">
+                      Compress for Online Form (JPEG)
+                    </p>
+                    <div className="mt-2 grid grid-cols-2 gap-1.5">
+                      {[15, 20, 50, 100, 200].map((kb) => (
+                        <button
+                          key={kb}
+                          type="button"
+                          onClick={() => handleDownloadTargetKb(kb)}
+                          className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 text-xs font-medium text-[#0F172A] hover:border-[#1D4ED8] hover:bg-[#EFF6FF] tabular-nums"
+                        >
+                          ≤ {kb} KB
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex items-center gap-1.5 border-t border-[#F1F5F9] pt-2">
+                      <input
+                        type="number"
+                        min={10}
+                        max={2000}
+                        value={customKb}
+                        onChange={(e) => setCustomKb(Math.max(10, Number(e.target.value) || 50))}
+                        className="w-full rounded border border-[#CBD5E1] px-2 py-1 font-mono text-xs text-[#0F172A]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadTargetKb(customKb)}
+                        className="rounded bg-[#1D4ED8] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E40AF] whitespace-nowrap"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
         </div>
@@ -575,9 +830,26 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
             </label>
           </div>
         ) : (
-          <span className="text-xs text-[#64748B]">
-            Hold &ldquo;Hold to Compare&rdquo; to inspect raw vs. cleaned output.
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            {wipeEnabled ? (
+              <label className="flex items-center gap-2 text-xs text-[#0F172A]">
+                <span className="font-medium whitespace-nowrap">Before / After Wipe:</span>
+                <input
+                  type="range"
+                  min={5}
+                  max={95}
+                  value={wipePercent}
+                  onChange={(e) => setWipePercent(Number(e.target.value))}
+                  className="w-32 accent-[#1D4ED8]"
+                />
+                <span className="font-mono text-[11px] tabular-nums">{wipePercent}%</span>
+              </label>
+            ) : (
+              <span className="text-xs text-[#64748B]">
+                Enable &ldquo;{copy.compareWipe}&rdquo; to slide raw vs. cleaned output.
+              </span>
+            )}
+          </div>
         )}
 
         <div className="flex items-center gap-1.5">
@@ -587,6 +859,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               [
                 ['auto', 'Auto'],
                 ['id-cr80', 'ID 85.6×54'],
+                ['passport-35x45', 'Passport 35×45'],
                 ['a4', 'A4 Sheet'],
               ] as const
             ).map(([mode, label]) => (
@@ -727,21 +1000,129 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
           <div className="relative flex max-h-full max-w-full items-center justify-center">
             <canvas
               ref={cleanCanvasRef}
-              className="block max-h-[calc(100vh-310px)] max-w-full rounded border border-[#CBD5E1] bg-white shadow-sm"
+              className="block max-h-[calc(100vh-330px)] max-w-full rounded border border-[#CBD5E1] bg-white shadow-sm"
             />
+            {wipeEnabled && (
+              <>
+                <canvas
+                  ref={rawWipeCanvasRef}
+                  style={{ clipPath: `inset(0 ${100 - wipePercent}% 0 0)` }}
+                  className="pointer-events-none absolute inset-0 h-full w-full rounded"
+                />
+                <div
+                  style={{ left: `${wipePercent}%` }}
+                  className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-[#1D4ED8] shadow-sm"
+                >
+                  <span className="absolute top-2 -translate-x-full rounded-l bg-[#0F172A]/85 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    Raw
+                  </span>
+                  <span className="absolute top-2 left-0 rounded-r bg-[#1D4ED8]/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    Cleaned
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={95}
+                  value={wipePercent}
+                  onChange={(e) => setWipePercent(Number(e.target.value))}
+                  aria-label="Wipe compare slider"
+                  className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0"
+                />
+              </>
+            )}
           </div>
         )}
       </div>
 
+      {/* Collapsible Passport Studio Strip (BG Clean, Border, Face Boost, Name + DOP) */}
+      {stage === 'clean' && passportPanelOpen && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-xs">
+          <div className="flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white p-0.5">
+            {(
+              [
+                ['keep', 'Keep BG'],
+                ['white', 'White BG'],
+                ['blue', 'Sky Blue BG'],
+              ] as Array<[PassportBgMode, string]>
+            ).map(([bgKey, bgLabel]) => (
+              <button
+                key={bgKey}
+                type="button"
+                onClick={() => setPassportOpts((p) => ({ ...p, bgMode: bgKey }))}
+                className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  passportOpts.bgMode === bgKey
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {bgLabel}
+              </button>
+            ))}
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[#334155] select-none">
+            <input
+              type="checkbox"
+              checked={passportOpts.faceBoost}
+              onChange={(e) => setPassportOpts((p) => ({ ...p, faceBoost: e.target.checked }))}
+              className="h-3.5 w-3.5 accent-[#1D4ED8]"
+            />
+            <span className="font-medium whitespace-nowrap">{copy.faceBoost}</span>
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[#334155] select-none">
+            <input
+              type="checkbox"
+              checked={passportOpts.addBorder}
+              onChange={(e) => setPassportOpts((p) => ({ ...p, addBorder: e.target.checked }))}
+              className="h-3.5 w-3.5 accent-[#1D4ED8]"
+            />
+            <span className="font-medium whitespace-nowrap">Cut Border</span>
+          </label>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              placeholder="Name on Photo (SSC/Exam)"
+              value={passportOpts.nameText}
+              onChange={(e) => setPassportOpts((p) => ({ ...p, nameText: e.target.value }))}
+              className="w-36 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+            />
+            <input
+              type="text"
+              placeholder="DOP: DD/MM/YYYY"
+              value={passportOpts.dopText}
+              onChange={(e) => setPassportOpts((p) => ({ ...p, dopText: e.target.value }))}
+              className="w-28 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const now = new Date();
+                const dd = String(now.getDate()).padStart(2, '0');
+                const mm = String(now.getMonth() + 1).padStart(2, '0');
+                const yyyy = now.getFullYear();
+                setPassportOpts((p) => ({ ...p, dopText: `${dd}/${mm}/${yyyy}` }));
+              }}
+              className="rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF] whitespace-nowrap"
+            >
+              Today DOP
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Bottom Auto-Clean & Add-to-Sheet Control Bar */}
       <div className="border-t border-[#E2E8F0] bg-white px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
             {(
               [
                 ['auto', 'Auto Clean'],
                 ['bw', 'Crisp B&W'],
                 ['color', 'ID Color'],
+                ['signature', copy.signaturePreset],
                 ['original', 'Original'],
               ] as const
             ).map(([key, label]) => (
@@ -847,7 +1228,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-2.5">
-          <span className="text-xs text-[#64748B]">Send cleaned image to A4 Print Sheet:</span>
+          <span className="hidden text-[11px] text-[#64748B] xl:inline">{copy.shortcutBar}</span>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -856,7 +1237,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-60 whitespace-nowrap"
             >
               <ArrowUpToLine className="h-3.5 w-3.5 text-[#1D4ED8]" />
-              Set ID Front (Top)
+              {copy.setIdFront}
             </button>
             <button
               type="button"
@@ -865,7 +1246,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-60 whitespace-nowrap"
             >
               <ArrowDownToLine className="h-3.5 w-3.5 text-[#1D4ED8]" />
-              Set ID Back (Bottom)
+              {copy.setIdBack}
             </button>
             <button
               type="button"
@@ -874,7 +1255,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:opacity-60 whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
-              {isProcessing ? 'Processing...' : 'Add to Print Sheet'}
+              {isProcessing ? 'Processing...' : copy.addToSheet}
             </button>
           </div>
         </div>

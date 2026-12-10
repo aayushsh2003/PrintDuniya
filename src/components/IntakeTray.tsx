@@ -9,7 +9,8 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { IntakeItem } from '../types';
+import type { AppLanguage, IntakeItem } from '../types';
+import { UI_COPY } from '../utils/i18n';
 
 type TimeFilter = '15m' | 'today' | 'all';
 
@@ -20,6 +21,8 @@ interface IntakeTrayProps {
   isScanning: boolean;
   isWatchingFolder: boolean;
   isBatchProcessing: boolean;
+  batchProgress?: { current: number; total: number } | null;
+  language?: AppLanguage;
   onSelect: (id: string) => void;
   onOpenFolder: () => void;
   onRefreshFolder: () => void;
@@ -28,6 +31,7 @@ interface IntakeTrayProps {
   onOpenQR: () => void;
   onLoadSample: () => void;
   onAutoStackTopTwo: () => void;
+  onBatchProcessAll: (targetItems: IntakeItem[]) => void;
   onRemoveItem: (id: string) => void;
   onClearAll: () => void;
 }
@@ -65,6 +69,8 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
   isScanning,
   isWatchingFolder,
   isBatchProcessing,
+  batchProgress = null,
+  language = 'en',
   onSelect,
   onOpenFolder,
   onRefreshFolder,
@@ -73,9 +79,11 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
   onOpenQR,
   onLoadSample,
   onAutoStackTopTwo,
+  onBatchProcessAll,
   onRemoveItem,
   onClearAll,
 }) => {
+  const copy = UI_COPY[language];
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
   const [query, setQuery] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -98,7 +106,7 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
     <aside className="flex h-full w-full flex-col border-b border-[#E2E8F0] bg-white lg:w-[290px] lg:shrink-0 lg:border-r lg:border-b-0">
       <div className="border-b border-[#E2E8F0] p-3.5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#0F172A]">Photo Intake</h2>
+          <h2 className="text-sm font-semibold text-[#0F172A]">{copy.photoIntake}</h2>
           {items.length > 0 && (
             <button
               type="button"
@@ -122,7 +130,7 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               ? 'Scanning newest...'
               : folderName
               ? `Folder: ${folderName}`
-              : 'Pick WhatsApp Folder'}
+              : copy.pickFolder}
           </button>
 
           <div className="grid grid-cols-3 gap-1.5">
@@ -130,10 +138,10 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="flex items-center justify-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F1F5F9] whitespace-nowrap"
-              title="Browse image files"
+              title="Browse image or PDF files"
             >
               <ImagePlus className="h-3.5 w-3.5 shrink-0" />
-              Files
+              {copy.filesBtn}
             </button>
 
             <button
@@ -143,7 +151,7 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               title="Receive photos from phone over local Wi-Fi or USB tethering"
             >
               <QrCode className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
-              QR Drop
+              {copy.qrDrop}
             </button>
 
             <button
@@ -160,12 +168,12 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               {folderName ? (
                 <>
                   <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isScanning ? 'animate-spin' : ''}`} />
-                  Refresh
+                  {copy.refreshBtn}
                 </>
               ) : (
                 <>
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                  Sample
+                  {copy.sampleBtn}
                 </>
               )}
             </button>
@@ -182,21 +190,35 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               }`}
               title="Automatically check the picked folder every 3 seconds for newly downloaded photos or PDFs"
             >
-              <span>Auto-Watch Folder (Every 3s)</span>
+              <span>{copy.autoWatch}</span>
               <span className="font-semibold">{isWatchingFolder ? 'ON' : 'OFF'}</span>
             </button>
           )}
 
           {filteredItems.length >= 2 && (
-            <button
-              type="button"
-              onClick={onAutoStackTopTwo}
-              disabled={isBatchProcessing}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#1D4ED8]/30 bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] disabled:opacity-60 transition-colors whitespace-nowrap"
-            >
-              <Layers className="h-3.5 w-3.5 shrink-0" />
-              {isBatchProcessing ? 'Auto-Stacking Top 2...' : 'Auto-Stack Top 2 as ID Pair'}
-            </button>
+            <div className="grid grid-cols-1 gap-1.5">
+              <button
+                type="button"
+                onClick={onAutoStackTopTwo}
+                disabled={isBatchProcessing}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#1D4ED8]/30 bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] disabled:opacity-60 transition-colors whitespace-nowrap"
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                {isBatchProcessing && !batchProgress
+                  ? 'Auto-Stacking Top 2...'
+                  : copy.autoStackTop2}
+              </button>
+              <button
+                type="button"
+                onClick={() => onBatchProcessAll(filteredItems)}
+                disabled={isBatchProcessing}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-60 transition-colors whitespace-nowrap"
+              >
+                {batchProgress
+                  ? `Processing ${batchProgress.current} / ${batchProgress.total}...`
+                  : `${copy.batchAll} (${Math.min(filteredItems.length, 20)})`}
+              </button>
+            </div>
           )}
         </div>
 

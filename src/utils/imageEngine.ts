@@ -1,4 +1,11 @@
-import type { AspectRatioMode, Corners, FilterAdjustments, FilterPreset, Point } from '../types';
+import type {
+  AspectRatioMode,
+  Corners,
+  FilterAdjustments,
+  FilterPreset,
+  PassportStudioOptions,
+  Point,
+} from '../types';
 
 export const DEFAULT_CORNERS: Corners = [
   { x: 0.05, y: 0.05 },
@@ -579,7 +586,7 @@ export function warpPerspectiveCanvas(
   let outW = Math.max(32, Math.round((topW + botW) / 2));
   let outH = Math.max(32, Math.round((leftH + rightH) / 2));
 
-  // Optional true aspect-ratio lock for tilted ID cards (CR80 85.6:54) or A4 sheets
+  // Optional true aspect-ratio lock for tilted ID cards (CR80 85.6:54), Passport (35:45), or A4 sheets
   if (aspectMode === 'id-cr80') {
     const landscape = outW >= outH;
     const ratio = landscape ? 85.6 / 54 : 54 / 85.6;
@@ -588,6 +595,9 @@ export function warpPerspectiveCanvas(
     } else {
       outW = Math.max(32, Math.round(outH * ratio));
     }
+  } else if (aspectMode === 'passport-35x45') {
+    const ratio = 35 / 45;
+    outW = Math.max(32, Math.round(outH * ratio));
   } else if (aspectMode === 'a4') {
     const landscape = outW >= outH;
     const ratio = landscape ? 297 / 210 : 210 / 297;
@@ -973,6 +983,33 @@ export function applyDocumentClean(
     return out;
   }
 
+  if (preset === 'signature') {
+    // Isolate dark/blue pen signature or rubber stamp cleanly onto pure #FFFFFF paper
+    const bg = computeIlluminationMap(inputCanvas);
+    const inkThresh = 0.78 - whitenStrength * 0.14 + adj.brightness * 0.002;
+    const contrastBoost = 1.45 + Math.max(0, adj.contrast) * 0.025;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const bgLum = Math.max(90, 0.299 * bg[i] + 0.587 * bg[i + 1] + 0.114 * bg[i + 2]);
+      const pxLum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const ratio = pxLum / bgLum;
+      if (ratio >= inkThresh) {
+        data[i] = 255;
+        data[i + 1] = 255;
+        data[i + 2] = 255;
+      } else {
+        const strength = Math.min(1, (inkThresh - ratio) * contrastBoost + 0.35);
+        data[i] = Math.max(0, Math.round(r * (1 - strength * 0.45)));
+        data[i + 1] = Math.max(0, Math.round(g * (1 - strength * 0.45)));
+        data[i + 2] = Math.max(0, Math.round(b * (1 - strength * 0.35)));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return out;
+  }
+
   // Step 2: Neutralize yellow/warm ambient light cast
   const [wbR, wbG, wbB] =
     preset === 'auto' || preset === 'color' ? estimateWhiteBalanceGains(data) : [1, 1, 1];
@@ -1069,4 +1106,280 @@ export async function rotateDataUrl90(
   canvas.width = 0;
   canvas.height = 0;
   return { dataUrl: outUrl, width: outW, height: outH };
+}
+
+/**
+ * Compresses a cleaned document/photo canvas to stay strictly under a target
+ * KB budget (e.g. 20 KB, 50 KB, 100 KB for govt/exam forms) via JPEG quality
+ * binary search and gentle dimension scaling if needed.
+ */
+export async function compressCanvasToTargetKb(
+  sourceCanvas: HTMLCanvasElement,
+  targetKb: number
+): Promise<{ blob: Blob; actualKb: number }> {
+  const maxBytes = Math.max(5, targetKb) * 1024;
+  const encodeJpeg = (c: HTMLCanvasElement, q: number) =>
+    new Promise<Blob>((resolve, reject) =>
+      c.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('JPEG encode failed'))),
+        'image/jpeg',
+        q
+      )
+    );
+
+  const searchQuality = async (c: HTMLCanvasElement): Promise<Blob | null> => {
+    let low = 0.14;
+    let high = 0.94;
+    let best: Blob | null = null;
+    for (let step = 0; step < 6; step++) {
+      const mid = (low + high) / 2;
+      const blob = await encodeJpeg(c, mid);
+      if (blob.size <= maxBytes) {
+        best = blob;
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    return best;
+  };
+
+  let hit = await searchQuality(sourceCanvas);
+  if (hit) {
+    return { blob: hit, actualKb: Math.max(1, Math.round(hit.size / 1024)) };
+  }
+
+  for (const scale of [0.75, 0.55, 0.4, 0.28]) {
+    const tmp = document.createElement('canvas');
+    tmp.width = Math.max(60, Math.round(sourceCanvas.width * scale));
+    tmp.height = Math.max(60, Math.round(sourceCanvas.height * scale));
+    const ctx = tmp.getContext('2d', { alpha: false });
+    if (ctx) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, tmp.width, tmp.height);
+      ctx.drawImage(sourceCanvas, 0, 0, tmp.width, tmp.height);
+      hit = await searchQuality(tmp);
+      if (!hit && scale === 0.28) {
+        hit = await encodeJpeg(tmp, 0.14);
+      }
+    }
+    tmp.width = 0;
+    tmp.height = 0;
+    if (hit) {
+      return { blob: hit, actualKb: Math.max(1, Math.round(hit.size / 1024)) };
+    }
+  }
+
+  const fallback = await encodeJpeg(sourceCanvas, 0.18);
+  return { blob: fallback, actualKb: Math.max(1, Math.round(fallback.size / 1024)) };
+}
+
+/**
+ * Converts white paper pixels to transparent alpha for digital signature / stamp PNG export.
+ */
+export async function canvasToTransparentSignatureBlob(
+  sourceCanvas: HTMLCanvasElement
+): Promise<Blob> {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2D unavailable');
+  ctx.drawImage(sourceCanvas, 0, 0);
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    if (lum > 236 && chroma < 24) {
+      d[i + 3] = 0;
+    } else if (lum > 195 && chroma < 28) {
+      d[i + 3] = Math.max(0, Math.round(((236 - lum) / 41) * 255));
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const blob = await new Promise<Blob>((resolve, reject) =>
+    out.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png')
+  );
+  out.width = 0;
+  out.height = 0;
+  return blob;
+}
+
+/**
+ * Applies optional Passport Studio post-processing in-place on a new canvas:
+ * - Face Boost: lifts dull shadow midtones softly on phone selfies
+ * - Border-seeded Flood-Fill BG Replace: swaps messy wall behind head with pure White or Sky Blue
+ * - Name + Date of Photo (DOP) strip at bottom for SSC / Railway / UPSC forms
+ * - Crisp 2px dark cut border
+ */
+export function applyPassportEnhancements(
+  sourceCanvas: HTMLCanvasElement,
+  opts: PassportStudioOptions
+): HTMLCanvasElement {
+  const needsWork =
+    opts.faceBoost ||
+    opts.bgMode !== 'keep' ||
+    opts.addBorder ||
+    opts.nameText.trim().length > 0 ||
+    opts.dopText.trim().length > 0;
+
+  if (!needsWork) return sourceCanvas;
+
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return sourceCanvas;
+  ctx.drawImage(sourceCanvas, 0, 0);
+
+  if (opts.faceBoost || opts.bgMode !== 'keep') {
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+
+    if (opts.faceBoost) {
+      for (let i = 0; i < d.length; i += 4) {
+        for (let c = 0; c < 3; c++) {
+          const v = d[i + c] / 255;
+          // Gentle midtone shadow lift (gamma 0.84) + slight warmth on red channel
+          let lifted = Math.pow(v, 0.84) * 255;
+          if (c === 0) lifted += 4;
+          d[i + c] = lifted > 255 ? 255 : Math.round(lifted);
+        }
+      }
+    }
+
+    if (opts.bgMode !== 'keep') {
+      // Sample border wall color along top & upper side edges (avoiding center head)
+      let sr = 0,
+        sg = 0,
+        sb = 0,
+        cnt = 0;
+      const samplePts: Array<[number, number]> = [];
+      for (let x = 2; x < w - 2; x += Math.max(2, Math.floor(w / 32))) {
+        samplePts.push([x, 2]);
+      }
+      for (let y = 4; y < Math.floor(h * 0.55); y += Math.max(2, Math.floor(h / 24))) {
+        samplePts.push([2, y], [w - 3, y]);
+      }
+      for (const [sx, sy] of samplePts) {
+        const si = (sy * w + sx) * 4;
+        sr += d[si];
+        sg += d[si + 1];
+        sb += d[si + 2];
+        cnt++;
+      }
+      const refR = cnt > 0 ? sr / cnt : 220;
+      const refG = cnt > 0 ? sg / cnt : 220;
+      const refB = cnt > 0 ? sb / cnt : 220;
+
+      // Fast BFS flood-fill from upper/side border pixels
+      const visited = new Uint8Array(w * h);
+      const bgMask = new Uint8Array(w * h);
+      const queue = new Int32Array(w * h);
+      let head = 0;
+      let tail = 0;
+
+      const trySeed = (x: number, y: number) => {
+        const p = y * w + x;
+        if (visited[p]) return;
+        const i = p * 4;
+        const dist = Math.hypot(d[i] - refR, d[i + 1] - refG, d[i + 2] - refB);
+        if (dist <= 62) {
+          visited[p] = 1;
+          queue[tail++] = p;
+        }
+      };
+
+      for (let x = 0; x < w; x++) {
+        trySeed(x, 0);
+        trySeed(x, 1);
+      }
+      for (let y = 0; y < Math.floor(h * 0.78); y++) {
+        trySeed(0, y);
+        trySeed(w - 1, y);
+      }
+
+      while (head < tail) {
+        const p = queue[head++];
+        bgMask[p] = 1;
+        const x = p % w;
+        const y = (p / w) | 0;
+        const pi = p * 4;
+        const pr = d[pi];
+        const pg = d[pi + 1];
+        const pb = d[pi + 2];
+
+        const neighbors = [
+          x > 0 ? p - 1 : -1,
+          x < w - 1 ? p + 1 : -1,
+          y > 0 ? p - w : -1,
+          y < Math.floor(h * 0.88) ? p + w : -1,
+        ];
+        for (const np of neighbors) {
+          if (np < 0 || visited[np]) continue;
+          visited[np] = 1;
+          const ni = np * 4;
+          const stepDist = Math.hypot(d[ni] - pr, d[ni + 1] - pg, d[ni + 2] - pb);
+          const refDist = Math.hypot(d[ni] - refR, d[ni + 1] - refG, d[ni + 2] - refB);
+          if (stepDist <= 22 && refDist <= 74) {
+            queue[tail++] = np;
+          }
+        }
+      }
+
+      const [tr, tg, tb] = opts.bgMode === 'white' ? [255, 255, 255] : [214, 234, 252];
+      for (let p = 0; p < w * h; p++) {
+        if (bgMask[p]) {
+          const i = p * 4;
+          d[i] = tr;
+          d[i + 1] = tg;
+          d[i + 2] = tb;
+        }
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const nameClean = opts.nameText.trim().toUpperCase();
+  const dopClean = opts.dopText.trim();
+  if (nameClean || dopClean) {
+    const lineCount = nameClean && dopClean ? 2 : 1;
+    const stripH = Math.max(24, Math.round(h * (lineCount === 2 ? 0.145 : 0.1)));
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, h - stripH, w, stripH);
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(0, h - stripH, w, Math.max(1, Math.round(h * 0.004)));
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fontSize = Math.max(10, Math.round(stripH * (lineCount === 2 ? 0.36 : 0.52)));
+    ctx.font = `700 ${fontSize}px sans-serif`;
+
+    if (nameClean && dopClean) {
+      ctx.fillText(nameClean, w / 2, h - stripH * 0.68, w - 12);
+      ctx.fillText(`DOP: ${dopClean}`, w / 2, h - stripH * 0.28, w - 12);
+    } else if (nameClean) {
+      ctx.fillText(nameClean, w / 2, h - stripH * 0.5, w - 12);
+    } else {
+      ctx.fillText(`DOP: ${dopClean}`, w / 2, h - stripH * 0.5, w - 12);
+    }
+  }
+
+  if (opts.addBorder) {
+    const bw = Math.max(2, Math.round(Math.min(w, h) * 0.008));
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = bw;
+    ctx.strokeRect(bw / 2, bw / 2, w - bw, h - bw);
+  }
+
+  return out;
 }

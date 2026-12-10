@@ -14,7 +14,7 @@ import {
   convertMillimetersToTwip,
 } from 'docx';
 import { jsPDF } from 'jspdf';
-import type { PaperSize, SheetSettings, SheetSlotItem } from '../types';
+import type { DuplexPass, PaperSize, SheetSettings, SheetSlotItem } from '../types';
 
 export interface PlacedItem {
   item: SheetSlotItem;
@@ -34,6 +34,7 @@ export interface ComputedPage {
 export const PAPER_DIMENSIONS: Record<PaperSize, { widthMm: number; heightMm: number; label: string }> = {
   A4: { widthMm: 210, heightMm: 297, label: 'A4 (210 × 297 mm)' },
   LETTER: { widthMm: 215.9, heightMm: 279.4, label: 'Letter (215.9 × 279.4 mm)' },
+  PHOTO_4X6: { widthMm: 101.6, heightMm: 152.4, label: '4×6" Photo (102 × 152 mm)' },
 };
 
 function fitInsideBox(
@@ -172,16 +173,28 @@ export function computeSheetPages(
   }
 
   if (settings.layoutMode === 'passport-grid') {
-    // Standard 35x45mm Passport Photo grid (8-up: 4x2 or 12-up: 4x3)
-    const cols = 4;
-    const rows = settings.passportCount === 12 ? 3 : 2;
+    // Standard 35x45mm Passport Photo grid:
+    // - 4x6" Photo paper: 2x2 (4-Up) or 2x3 (6-Up)
+    // - A4 / Letter: 4x2 (8-Up) or 4x3 (12-Up)
+    const isPhoto4x6 = settings.paperSize === 'PHOTO_4X6';
+    const cols = isPhoto4x6 ? 2 : 4;
+    const rows = isPhoto4x6
+      ? settings.passportCount >= 6
+        ? 3
+        : 2
+      : settings.passportCount >= 12
+      ? 3
+      : 2;
     const totalSlots = cols * rows;
     const photoW = 35;
     const photoH = 45;
-    const gap = Math.min(10, Math.max(3, settings.gapMm * 0.5));
+    const gap = isPhoto4x6
+      ? Math.min(6, Math.max(3, settings.gapMm * 0.35))
+      : Math.min(10, Math.max(3, settings.gapMm * 0.5));
     const gridW = cols * photoW + (cols - 1) * gap;
-    const startX = Math.max(marginMm, (widthMm - gridW) / 2);
-    const startY = marginMm + 4;
+    const gridH = rows * photoH + (rows - 1) * gap;
+    const startX = Math.max(2, (widthMm - gridW) / 2);
+    const startY = Math.max(2, (heightMm - gridH) / 2);
 
     const placements: PlacedItem[] = [];
     for (let slot = 0; slot < totalSlots; slot++) {
@@ -197,6 +210,37 @@ export function computeSheetPages(
       });
     }
     return [{ pageIndex: 0, widthMm, heightMm, placements }];
+  }
+
+  if (settings.layoutMode === 'multi-id-8') {
+    // 2 columns x 4 rows = 8 CR80 ID cards (4 Front+Back customer pairs) per A4/Letter sheet for lamination
+    const pages: ComputedPage[] = [];
+    const colGap = Math.max(6, Math.min(14, settings.gapMm));
+    const rowGap = Math.max(4, Math.min(10, settings.gapMm * 0.6));
+    const cellW = Math.min(85.6 * (settings.idScalePercent / 100), (usableW - colGap) / 2);
+    const cellH = (usableH - rowGap * 3) / 4;
+    const gridW = cellW * 2 + colGap;
+    const startX = Math.max(marginMm, (widthMm - gridW) / 2);
+
+    for (let i = 0; i < items.length; i += 8) {
+      const chunk = items.slice(i, i + 8);
+      const placements: PlacedItem[] = chunk.map((item, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const { wMm, hMm } = fitInsideBox(item.width / item.height, cellW, cellH);
+        const cellX = startX + col * (cellW + colGap);
+        const cellY = marginMm + row * (cellH + rowGap);
+        return {
+          item,
+          xMm: cellX + (cellW - wMm) / 2,
+          yMm: cellY + (cellH - hMm) / 2,
+          wMm,
+          hMm,
+        };
+      });
+      pages.push({ pageIndex: pages.length, widthMm, heightMm, placements });
+    }
+    return pages;
   }
 
   // grid-4up (2x2 grid per page)
@@ -224,6 +268,17 @@ export function computeSheetPages(
   return pages;
 }
 
+export function filterPagesByDuplexPass(
+  pages: ComputedPage[],
+  duplexPass: DuplexPass = 'all'
+): ComputedPage[] {
+  if (duplexPass === 'all' || pages.length <= 1) return pages;
+  const filtered = pages.filter((p) =>
+    duplexPass === 'odd' ? (p.pageIndex + 1) % 2 === 1 : (p.pageIndex + 1) % 2 === 0
+  );
+  return filtered.length > 0 ? filtered : pages;
+}
+
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   const base64 = dataUrl.split(',')[1] || '';
   const binary = atob(base64);
@@ -238,13 +293,86 @@ function mmToDocxPx(mm: number): number {
   return Math.round((mm * 96) / 25.4);
 }
 
+async function transformDataUrlForExport(
+  dataUrl: string,
+  mirrorMode: boolean,
+  watermarkText: string
+): Promise<string> {
+  const wm = watermarkText.trim();
+  if (!mirrorMode && !wm) return dataUrl;
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Failed to load image for export'));
+    el.src = dataUrl;
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = img.width;
+  canvas.height = img.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return dataUrl;
+
+  ctx.save();
+  if (mirrorMode) {
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(img, 0, 0);
+  ctx.restore();
+
+  if (wm) {
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(-Math.PI / 6.5);
+    const fontSize = Math.max(14, Math.round(Math.min(canvas.width, canvas.height) * 0.085));
+    ctx.font = `700 ${fontSize}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+    ctx.lineWidth = Math.max(2, fontSize * 0.1);
+    ctx.strokeText(wm.toUpperCase(), 0, 0, canvas.width * 0.92);
+    ctx.fillText(wm.toUpperCase(), 0, 0, canvas.width * 0.92);
+    ctx.restore();
+  }
+
+  const out = canvas.toDataURL('image/jpeg', 0.92);
+  canvas.width = 0;
+  canvas.height = 0;
+  return out;
+}
+
+async function resolveExportItems(
+  items: SheetSlotItem[],
+  mirrorMode: boolean,
+  watermarkText: string
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  for (const item of items) {
+    if (map.has(item.id)) continue;
+    map.set(item.id, await transformDataUrlForExport(item.dataUrl, mirrorMode, watermarkText));
+  }
+  return map;
+}
+
 export async function exportToPdf(
   items: SheetSlotItem[],
   settings: SheetSettings,
   fileName = 'PrintDuniya_Sheet.pdf'
 ): Promise<void> {
-  const pages = computeSheetPages(items, settings);
-  const format = settings.paperSize === 'A4' ? 'a4' : 'letter';
+  const allPages = computeSheetPages(items, settings);
+  const pages = filterPagesByDuplexPass(allPages, settings.duplexPass);
+  const dataUrlMap = await resolveExportItems(
+    items,
+    Boolean(settings.mirrorMode),
+    settings.watermarkText || ''
+  );
+  const format: 'a4' | 'letter' | [number, number] =
+    settings.paperSize === 'A4'
+      ? 'a4'
+      : settings.paperSize === 'LETTER'
+      ? 'letter'
+      : [101.6, 152.4];
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -256,9 +384,10 @@ export async function exportToPdf(
     if (pIdx > 0) doc.addPage(format, 'portrait');
 
     for (const placed of page.placements) {
-      const isJpeg = placed.item.dataUrl.startsWith('data:image/jpeg');
+      const imgUrl = dataUrlMap.get(placed.item.id) || placed.item.dataUrl;
+      const isJpeg = imgUrl.startsWith('data:image/jpeg');
       doc.addImage(
-        placed.item.dataUrl,
+        imgUrl,
         isJpeg ? 'JPEG' : 'PNG',
         placed.xMm,
         placed.yMm,
@@ -286,7 +415,15 @@ export async function exportToDocx(
   settings: SheetSettings,
   fileName = 'PrintDuniya_Document.docx'
 ): Promise<void> {
-  const pages = computeSheetPages(items, settings);
+  const pages = filterPagesByDuplexPass(
+    computeSheetPages(items, settings),
+    settings.duplexPass
+  );
+  const dataUrlMap = await resolveExportItems(
+    items,
+    Boolean(settings.mirrorMode),
+    settings.watermarkText || ''
+  );
   const { widthMm, heightMm } = PAPER_DIMENSIONS[settings.paperSize];
   const marginMm = Math.max(5, Math.min(22, settings.marginMm || 12));
 
@@ -299,11 +436,17 @@ export async function exportToDocx(
 
     const useGridTable =
       (settings.layoutMode === 'id-stack' && settings.duplicateIdPair) ||
+      settings.layoutMode === 'multi-id-8' ||
       settings.layoutMode === 'grid-4up' ||
       settings.layoutMode === 'passport-grid';
 
     if (useGridTable) {
-      const colCount = settings.layoutMode === 'passport-grid' ? 4 : 2;
+      const colCount =
+        settings.layoutMode === 'passport-grid'
+          ? settings.paperSize === 'PHOTO_4X6'
+            ? 2
+            : 4
+          : 2;
       const rowsData: PlacedItem[][] = [];
       const sorted = [...page.placements].sort((a, b) => a.yMm - b.yMm || a.xMm - b.xMm);
       for (let i = 0; i < sorted.length; i += colCount) {
@@ -326,7 +469,8 @@ export async function exportToDocx(
               children: [new Paragraph({})],
             });
           }
-          const isJpeg = placed.item.dataUrl.startsWith('data:image/jpeg');
+          const imgUrl = dataUrlMap.get(placed.item.id) || placed.item.dataUrl;
+          const isJpeg = imgUrl.startsWith('data:image/jpeg');
           return new TableCell({
             borders: noBorders,
             margins: {
@@ -341,7 +485,7 @@ export async function exportToDocx(
                 children: [
                   new ImageRun({
                     type: isJpeg ? 'jpg' : 'png',
-                    data: dataUrlToUint8Array(placed.item.dataUrl),
+                    data: dataUrlToUint8Array(imgUrl),
                     transformation: {
                       width: mmToDocxPx(placed.wMm),
                       height: mmToDocxPx(placed.hMm),
@@ -371,7 +515,8 @@ export async function exportToDocx(
       );
     } else {
       page.placements.forEach((placed, idx) => {
-        const isJpeg = placed.item.dataUrl.startsWith('data:image/jpeg');
+        const imgUrl = dataUrlMap.get(placed.item.id) || placed.item.dataUrl;
+        const isJpeg = imgUrl.startsWith('data:image/jpeg');
         const spaceBeforeMm =
           idx === 0 ? Math.max(0, placed.yMm - marginMm) : Math.max(4, settings.gapMm);
 
@@ -385,7 +530,7 @@ export async function exportToDocx(
             children: [
               new ImageRun({
                 type: isJpeg ? 'jpg' : 'png',
-                data: dataUrlToUint8Array(placed.item.dataUrl),
+                data: dataUrlToUint8Array(imgUrl),
                 transformation: {
                   width: mmToDocxPx(placed.wMm),
                   height: mmToDocxPx(placed.hMm),

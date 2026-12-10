@@ -10,13 +10,27 @@ import {
   RotateCw,
   Trash2,
 } from 'lucide-react';
-import type { LayoutMode, PaperSize, SheetSettings, SheetSlotItem } from '../types';
-import { computeSheetPages, exportToDocx, exportToPdf } from '../utils/exportEngine';
+import type {
+  AppLanguage,
+  DuplexPass,
+  LayoutMode,
+  PaperSize,
+  SheetSettings,
+  SheetSlotItem,
+} from '../types';
+import {
+  computeSheetPages,
+  exportToDocx,
+  exportToPdf,
+  filterPagesByDuplexPass,
+} from '../utils/exportEngine';
+import { UI_COPY } from '../utils/i18n';
 
 interface PageComposerProps {
   items: SheetSlotItem[];
   settings: SheetSettings;
   fullWidth?: boolean;
+  language?: AppLanguage;
   onUpdateSettings: (patch: Partial<SheetSettings>) => void;
   onSwapFirstTwo: () => void;
   onMoveItem: (index: number, direction: -1 | 1) => void;
@@ -30,6 +44,7 @@ interface PageComposerProps {
 
 const LAYOUT_OPTIONS: Array<{ id: LayoutMode; label: string }> = [
   { id: 'id-stack', label: 'ID Stack' },
+  { id: 'multi-id-8', label: '8-ID Sheet' },
   { id: 'full-page', label: 'Full' },
   { id: 'two-up', label: '2-Up' },
   { id: 'grid-4up', label: '4-Up' },
@@ -40,6 +55,7 @@ export const PageComposer: React.FC<PageComposerProps> = ({
   items,
   settings,
   fullWidth = false,
+  language = 'en',
   onUpdateSettings,
   onSwapFirstTwo,
   onMoveItem,
@@ -51,8 +67,13 @@ export const PageComposer: React.FC<PageComposerProps> = ({
   onNotify,
 }) => {
   const [exporting, setExporting] = useState<'pdf' | 'docx' | null>(null);
+  const copy = UI_COPY[language];
 
-  const pages = useMemo(() => computeSheetPages(items, settings), [items, settings]);
+  const allPages = useMemo(() => computeSheetPages(items, settings), [items, settings]);
+  const pages = useMemo(
+    () => filterPagesByDuplexPass(allPages, settings.duplexPass),
+    [allPages, settings.duplexPass]
+  );
   const approxCardWidthMm = Math.round(85.6 * (settings.idScalePercent / 100) * 10) / 10;
 
   const handleSavePdf = async () => {
@@ -94,16 +115,30 @@ export const PageComposer: React.FC<PageComposerProps> = ({
       {/* Header & Paper Controls */}
       <div className="border-b border-[#E2E8F0] p-3.5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#0F172A]">Print &amp; Word Sheet</h2>
+          <h2 className="text-sm font-semibold text-[#0F172A]">{copy.sheetTitle}</h2>
           <div className="flex items-center gap-2">
             <select
               value={settings.paperSize}
-              onChange={(e) => onUpdateSettings({ paperSize: e.target.value as PaperSize })}
+              onChange={(e) => {
+                const nextPaper = e.target.value as PaperSize;
+                onUpdateSettings({
+                  paperSize: nextPaper,
+                  passportCount:
+                    nextPaper === 'PHOTO_4X6'
+                      ? settings.passportCount >= 6
+                        ? 6
+                        : 4
+                      : settings.passportCount >= 12
+                      ? 12
+                      : 8,
+                });
+              }}
               aria-label="Paper size"
               className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 text-xs font-medium text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
             >
               <option value="A4">A4 (210×297mm)</option>
               <option value="LETTER">Letter (8.5×11in)</option>
+              <option value="PHOTO_4X6">4×6&quot; Photo (102×152mm)</option>
             </select>
             {items.length > 0 && (
               <button
@@ -118,7 +153,7 @@ export const PageComposer: React.FC<PageComposerProps> = ({
         </div>
 
         {/* Layout Mode Tabs */}
-        <div className="mt-2.5 grid grid-cols-5 gap-1 rounded-lg bg-[#F1F5F9] p-1">
+        <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-lg bg-[#F1F5F9] p-1 sm:grid-cols-6">
           {LAYOUT_OPTIONS.map((opt) => (
             <button
               key={opt.id}
@@ -137,7 +172,7 @@ export const PageComposer: React.FC<PageComposerProps> = ({
 
         {/* Layout Controls */}
         <div className="mt-3 space-y-2 border-t border-[#F1F5F9] pt-2.5 text-xs">
-          {settings.layoutMode === 'id-stack' && (
+          {(settings.layoutMode === 'id-stack' || settings.layoutMode === 'multi-id-8') && (
             <label className="flex items-center justify-between gap-3 text-[#475569]">
               <span className="whitespace-nowrap">
                 ID Width{' '}
@@ -158,20 +193,22 @@ export const PageComposer: React.FC<PageComposerProps> = ({
             <div className="flex items-center justify-between gap-2 text-[#475569]">
               <span className="whitespace-nowrap">Passport Size (35×45mm)</span>
               <div className="flex items-center gap-1 rounded-md bg-[#F1F5F9] p-0.5">
-                {([8, 12] as const).map((cnt) => (
-                  <button
-                    key={cnt}
-                    type="button"
-                    onClick={() => onUpdateSettings({ passportCount: cnt })}
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                      settings.passportCount === cnt
-                        ? 'bg-white text-[#1D4ED8] shadow-xs'
-                        : 'text-[#475569]'
-                    }`}
-                  >
-                    {cnt}-Up
-                  </button>
-                ))}
+                {(settings.paperSize === 'PHOTO_4X6' ? ([4, 6] as const) : ([8, 12] as const)).map(
+                  (cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => onUpdateSettings({ passportCount: cnt })}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        settings.passportCount === cnt
+                          ? 'bg-white text-[#1D4ED8] shadow-xs'
+                          : 'text-[#475569]'
+                      }`}
+                    >
+                      {cnt}-Up
+                    </button>
+                  )
+                )}
               </div>
             </div>
           )}
@@ -216,7 +253,20 @@ export const PageComposer: React.FC<PageComposerProps> = ({
                 onChange={(e) => onUpdateSettings({ showCutGuides: e.target.checked })}
                 className="rounded border-[#CBD5E1] accent-[#1D4ED8]"
               />
-              Cut guides
+              {copy.cutGuides}
+            </label>
+
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[#334155]"
+              title="Flip sheet horizontally for PVC / Dragon card transfer printing"
+            >
+              <input
+                type="checkbox"
+                checked={settings.mirrorMode}
+                onChange={(e) => onUpdateSettings({ mirrorMode: e.target.checked })}
+                className="rounded border-[#CBD5E1] accent-[#1D4ED8]"
+              />
+              {copy.pvcMirror}
             </label>
 
             {settings.layoutMode === 'id-stack' && (
@@ -240,6 +290,55 @@ export const PageComposer: React.FC<PageComposerProps> = ({
                 <ArrowUpDown className="h-3 w-3" />
                 Swap Top/Bottom
               </button>
+            )}
+          </div>
+
+          {/* Watermark & Manual Duplex Print Pass */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-2">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <span className="text-[11px] text-[#64748B] whitespace-nowrap">
+                {copy.watermarkLabel}:
+              </span>
+              <input
+                type="text"
+                list="printduniya-watermark-presets"
+                value={settings.watermarkText}
+                onChange={(e) => onUpdateSettings({ watermarkText: e.target.value })}
+                placeholder="None / FOR KYC ONLY"
+                className="min-w-0 flex-1 rounded border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-0.5 text-[11px] text-[#0F172A] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+              />
+              <datalist id="printduniya-watermark-presets">
+                <option value="SELF ATTESTED" />
+                <option value="FOR BANK KYC ONLY" />
+                <option value="FOR SIM KYC ONLY" />
+                <option value="TRUE COPY" />
+              </datalist>
+            </div>
+
+            {allPages.length > 1 && (
+              <div className="flex items-center gap-1 rounded-md bg-[#F1F5F9] p-0.5">
+                {(
+                  [
+                    ['all', 'All'],
+                    ['odd', 'Odd'],
+                    ['even', 'Even'],
+                  ] as Array<[DuplexPass, string]>
+                ).map(([pass, label]) => (
+                  <button
+                    key={pass}
+                    type="button"
+                    onClick={() => onUpdateSettings({ duplexPass: pass })}
+                    title="Manual Duplex: print Odd pages first, flip paper stack, then print Even pages"
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                      settings.duplexPass === pass
+                        ? 'bg-white text-[#1D4ED8] shadow-xs'
+                        : 'text-[#475569]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </div>
@@ -287,8 +386,19 @@ export const PageComposer: React.FC<PageComposerProps> = ({
                     <img
                       src={placed.item.dataUrl}
                       alt={placed.item.name}
+                      style={{ transform: settings.mirrorMode ? 'scaleX(-1)' : undefined }}
                       className="h-full w-full object-fill"
                     />
+                    {settings.watermarkText.trim() && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+                        <span
+                          style={{ transform: 'rotate(-24deg)' }}
+                          className="whitespace-nowrap px-1 text-center text-[8px] font-extrabold uppercase tracking-wider text-[#0F172A]/35"
+                        >
+                          {settings.watermarkText}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 ))
               )}
@@ -377,7 +487,7 @@ export const PageComposer: React.FC<PageComposerProps> = ({
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-45 transition-colors whitespace-nowrap"
         >
           <Printer className="h-4 w-4" />
-          Print Sheet Now
+          {copy.printNow}
         </button>
 
         <div className="mt-2 grid grid-cols-2 gap-2">
@@ -388,7 +498,7 @@ export const PageComposer: React.FC<PageComposerProps> = ({
             className="flex items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-45 whitespace-nowrap"
           >
             <FileText className="h-3.5 w-3.5 text-[#DC2626]" />
-            {exporting === 'pdf' ? 'Saving PDF...' : 'Save PDF'}
+            {exporting === 'pdf' ? 'Saving PDF...' : copy.savePdf}
           </button>
 
           <button
@@ -398,7 +508,7 @@ export const PageComposer: React.FC<PageComposerProps> = ({
             className="flex items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-45 whitespace-nowrap"
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-[#1D4ED8]" />
-            {exporting === 'docx' ? 'Saving Word...' : 'Save Word (.docx)'}
+            {exporting === 'docx' ? 'Saving Word...' : copy.saveDocx}
           </button>
         </div>
       </div>

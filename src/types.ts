@@ -5,9 +5,21 @@ export interface Point {
 
 export type Corners = [Point, Point, Point, Point]; // [TL, TR, BR, BL]
 
-export type FilterPreset = 'auto' | 'bw' | 'color' | 'original';
+export type FilterPreset = 'auto' | 'bw' | 'color' | 'signature' | 'original';
 
-export type AspectRatioMode = 'auto' | 'id-cr80' | 'a4';
+export type AspectRatioMode = 'auto' | 'id-cr80' | 'passport-35x45' | 'a4';
+
+export type AppLanguage = 'en' | 'hi';
+
+export type PassportBgMode = 'keep' | 'white' | 'blue';
+
+export interface PassportStudioOptions {
+  bgMode: PassportBgMode;
+  addBorder: boolean;
+  faceBoost: boolean;
+  nameText: string;
+  dopText: string;
+}
 
 export interface FilterAdjustments {
   brightness: number; // -35 to 35
@@ -41,9 +53,17 @@ export interface CleanedDocument {
   createdAt: number;
 }
 
-export type PaperSize = 'A4' | 'LETTER';
+export type PaperSize = 'A4' | 'LETTER' | 'PHOTO_4X6';
 
-export type LayoutMode = 'id-stack' | 'full-page' | 'two-up' | 'grid-4up' | 'passport-grid';
+export type LayoutMode =
+  | 'id-stack'
+  | 'multi-id-8'
+  | 'full-page'
+  | 'two-up'
+  | 'grid-4up'
+  | 'passport-grid';
+
+export type DuplexPass = 'all' | 'odd' | 'even';
 
 export interface SheetSlotItem {
   id: string;
@@ -63,5 +83,22 @@ export interface SheetSettings {
   marginMm: number; // 5 to 20
   showCutGuides: boolean;
   duplicateIdPair: boolean;
-  passportCount: 8 | 12;
+  mirrorMode: boolean;
+  passportCount: 4 | 6 | 8 | 12;
+  watermarkText: string;
+  duplexPass: DuplexPass;
+}
+
+export interface CounterServiceItem {
+  id: string;
+  name: string;
+  price: number;
+}
+
+export interface CounterSaleRecord {
+  id: string;
+  timestamp: number;
+  summary: string;
+  total: number;
+  mode: 'cash' | 'upi';
 }

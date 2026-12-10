@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Printer } from 'lucide-react';
+import { ArrowRight, FileText, Languages, Lock, Printer, ReceiptIndianRupee } from 'lucide-react';
+import { CounterBillingModal } from './components/CounterBillingModal';
 import { CropCleanWorkspace } from './components/CropCleanWorkspace';
 import { HomePage } from './components/HomePage';
 import { InstallSetupView } from './components/InstallSetupView';
@@ -8,13 +9,15 @@ import { PageComposer } from './components/PageComposer';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { QRBridgeModal } from './components/QRBridgeModal';
 import type {
+  AppLanguage,
   CleanedDocument,
   IntakeItem,
   IntakeSource,
   SheetSettings,
   SheetSlotItem,
 } from './types';
-import { computeSheetPages } from './utils/exportEngine';
+import { computeSheetPages, filterPagesByDuplexPass } from './utils/exportEngine';
+import { UI_COPY } from './utils/i18n';
 import {
   DEFAULT_ADJUSTMENTS,
   applyDocumentClean,
@@ -24,10 +27,17 @@ import {
   rotateDataUrl90,
   warpPerspectiveFromBlob,
 } from './utils/imageEngine';
+import {
+  PdfPasswordRequiredError,
+  extractPdfPagesAsImages,
+  inspectPdfPageCount,
+  parsePageRangeInput,
+} from './utils/pdfImport';
 import { generateSampleIdPair } from './utils/sampleGenerator';
 
 const SETTINGS_STORAGE_KEY = 'printduniya_sheet_settings_v1';
 const QR_SESSION_STORAGE_KEY = 'printduniya_qr_session_v1';
+const LANG_STORAGE_KEY = 'printduniya_lang_v1';
 const SUPPORTED_EXT_REGEX = /\.(jpe?g|png|webp|bmp|gif|pdf)$/i;
 const MAX_FOLDER_SCAN = 120;
 
@@ -39,8 +49,19 @@ const DEFAULT_SETTINGS: SheetSettings = {
   marginMm: 10,
   showCutGuides: true,
   duplicateIdPair: false,
+  mirrorMode: false,
   passportCount: 8,
+  watermarkText: '',
+  duplexPass: 'all',
 };
+
+function loadSavedLanguage(): AppLanguage {
+  try {
+    return localStorage.getItem(LANG_STORAGE_KEY) === 'hi' ? 'hi' : 'en';
+  } catch {
+    return 'en';
+  }
+}
 
 function loadSavedSettings(): SheetSettings {
   try {
@@ -88,6 +109,7 @@ type ViewMode = 'home' | 'workspace' | 'sheet' | 'install';
 
 export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('home');
+  const [language, setLanguage] = useState<AppLanguage>(loadSavedLanguage);
   const [intakeItems, setIntakeItems] = useState<IntakeItem[]>([]);
   const [activeIntakeId, setActiveIntakeId] = useState<string | null>(null);
   const [sheetItems, setSheetItems] = useState<SheetSlotItem[]>([]);
@@ -97,6 +119,35 @@ export default function App() {
   const [isScanningFolder, setIsScanningFolder] = useState(false);
   const [isWatchingFolder, setIsWatchingFolder] = useState(false);
   const [isBatchProcessing, setIsBatchProcessing] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [actionSignal, setActionSignal] = useState<{
+    type: 'advance' | 'add';
+    seq: number;
+  } | null>(null);
+  const [pendingPdfUnlock, setPendingPdfUnlock] = useState<{
+    name: string;
+    timestamp: number;
+    size: number;
+    blob: Blob;
+    source: IntakeSource;
+    replaceFolderItems: boolean;
+    wrongPassword: boolean;
+  } | null>(null);
+  const [pdfPasswordInput, setPdfPasswordInput] = useState('');
+  const [pendingPdfRange, setPendingPdfRange] = useState<{
+    name: string;
+    timestamp: number;
+    size: number;
+    blob: Blob;
+    source: IntakeSource;
+    replaceFolderItems: boolean;
+    password?: string;
+    totalPages: number;
+  } | null>(null);
+  const [pdfRangeInput, setPdfRangeInput] = useState('1-4');
+  const [isExtractingRange, setIsExtractingRange] = useState(false);
+  const [counterOpen, setCounterOpen] = useState(false);
+
   const dirHandleRef = useRef<DirectoryPickerHandle | null>(null);
   const seenFolderKeysRef = useRef<Set<string>>(new Set());
   const fallbackDirInputRef = useRef<HTMLInputElement>(null);
@@ -109,6 +160,8 @@ export default function App() {
   const inFlightQrFileIdsRef = useRef<Set<string>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
+
+  const t = UI_COPY[language];
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -125,11 +178,21 @@ export default function App() {
     }
   }, [sheetSettings]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, language);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [language]);
+
   const ingestFiles = useCallback(
     async (
       entries: Array<{ name: string; timestamp: number; size: number; blob: Blob }>,
       source: IntakeSource,
-      replaceFolderItems = false
+      replaceFolderItems = false,
+      password?: string,
+      selectedPages?: number[]
     ): Promise<IntakeItem[]> => {
       if (entries.length === 0) return [];
 
@@ -145,8 +208,36 @@ export default function App() {
           entry.blob.type === 'application/pdf' || /\.pdf$/i.test(entry.name);
         if (isPdf) {
           try {
-            const { extractPdfPagesAsImages } = await import('./utils/pdfImport');
-            const pages = await extractPdfPagesAsImages(entry.blob, entry.name);
+            if (!selectedPages) {
+              const totalPages = await inspectPdfPageCount(entry.blob, password);
+              if (password !== undefined) {
+                setPendingPdfUnlock(null);
+                setPdfPasswordInput('');
+              }
+              if (totalPages > 4) {
+                setPendingPdfRange({
+                  ...entry,
+                  source,
+                  replaceFolderItems,
+                  password,
+                  totalPages,
+                });
+                setPdfRangeInput('1-4');
+                continue;
+              }
+            }
+            const pages = await extractPdfPagesAsImages(
+              entry.blob,
+              entry.name,
+              8,
+              1800,
+              password,
+              selectedPages
+            );
+            if (password !== undefined) {
+              setPendingPdfUnlock(null);
+              setPdfPasswordInput('');
+            }
             pages.forEach((page, pageIdx) => {
               expandedEntries.push({
                 name: page.name,
@@ -155,8 +246,18 @@ export default function App() {
                 blob: page.blob,
               });
             });
-          } catch {
-            // Skip unreadable or encrypted PDF
+          } catch (err) {
+            if (err instanceof PdfPasswordRequiredError) {
+              setPendingPdfUnlock({
+                ...entry,
+                source,
+                replaceFolderItems,
+                wrongPassword: err.incorrectPassword,
+              });
+              if (!err.incorrectPassword) {
+                setPdfPasswordInput('');
+              }
+            }
           }
         } else {
           expandedEntries.push(entry);
@@ -347,6 +448,60 @@ export default function App() {
     showToast('Loaded Sample Front & Back ID cards');
   }, [ingestFiles, showToast]);
 
+  const handleSubmitPdfPassword = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!pendingPdfUnlock) return;
+      const target = pendingPdfUnlock;
+      const created = await ingestFiles(
+        [{ name: target.name, timestamp: target.timestamp, size: target.size, blob: target.blob }],
+        target.source,
+        false,
+        pdfPasswordInput
+      );
+      if (created.length > 0) {
+        setActiveIntakeId(created[0].id);
+        setViewMode('workspace');
+        showToast(`Unlocked ${target.name} (${created.length} page${created.length > 1 ? 's' : ''})`);
+      }
+    },
+    [pendingPdfUnlock, pdfPasswordInput, ingestFiles, showToast]
+  );
+
+  const handleSubmitPdfRange = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!pendingPdfRange) return;
+      const selected = parsePageRangeInput(pdfRangeInput, pendingPdfRange.totalPages);
+      if (selected.length === 0) {
+        showToast('Enter valid page numbers (e.g. 1-4, 7)');
+        return;
+      }
+      setIsExtractingRange(true);
+      try {
+        const target = pendingPdfRange;
+        const created = await ingestFiles(
+          [{ name: target.name, timestamp: target.timestamp, size: target.size, blob: target.blob }],
+          target.source,
+          false,
+          target.password,
+          selected
+        );
+        setPendingPdfRange(null);
+        if (created.length > 0) {
+          setActiveIntakeId(created[0].id);
+          setViewMode('workspace');
+          showToast(
+            `Imported ${created.length} page${created.length > 1 ? 's' : ''} from ${target.name}`
+          );
+        }
+      } finally {
+        setIsExtractingRange(false);
+      }
+    },
+    [pendingPdfRange, pdfRangeInput, ingestFiles, showToast]
+  );
+
   const handleAutoStackTopTwo = useCallback(async () => {
     if (intakeItems.length < 2) return;
     setIsBatchProcessing(true);
@@ -392,6 +547,60 @@ export default function App() {
       setIsBatchProcessing(false);
     }
   }, [intakeItems, showToast]);
+
+  const handleBatchProcessAll = useCallback(
+    async (targetItems: IntakeItem[]) => {
+      const queue = targetItems.slice(0, 20);
+      if (queue.length === 0) return;
+      setIsBatchProcessing(true);
+      setBatchProgress({ current: 0, total: queue.length });
+      try {
+        const builtSlots: SheetSlotItem[] = [];
+        for (let i = 0; i < queue.length; i++) {
+          const item = queue[i];
+          setBatchProgress({ current: i + 1, total: queue.length });
+          const { canvas: work } = await loadWorkingCanvas(item.file, 0, 900);
+          const corners = detectDocumentCorners(work);
+          work.width = 0;
+          work.height = 0;
+
+          const warped = await warpPerspectiveFromBlob(item.file, corners, 0, 1800);
+          const cleaned = applyDocumentClean(warped, 'auto', DEFAULT_ADJUSTMENTS);
+          const dataUrl = cleaned.toDataURL('image/jpeg', 0.9);
+
+          builtSlots.push({
+            id: `${item.id}_batch_${Date.now()}_${i}`,
+            docId: item.id,
+            name: item.name,
+            dataUrl,
+            width: cleaned.width,
+            height: cleaned.height,
+          });
+
+          warped.width = 0;
+          warped.height = 0;
+          if (cleaned !== warped) {
+            cleaned.width = 0;
+            cleaned.height = 0;
+          }
+        }
+
+        setSheetItems(builtSlots);
+        setSheetSettings((s) => ({
+          ...s,
+          layoutMode:
+            builtSlots.length > 4 ? 'grid-4up' : builtSlots.length > 2 ? 'two-up' : 'full-page',
+        }));
+        showToast(`Batch cleaned & added ${builtSlots.length} documents to sheet`);
+      } catch {
+        showToast('Batch processing hit an unreadable file. Try cleaning individually.');
+      } finally {
+        setBatchProgress(null);
+        setIsBatchProcessing(false);
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     const onPaste = async (e: ClipboardEvent) => {
@@ -664,9 +873,77 @@ export default function App() {
   }, []);
 
   const computedPrintPages = useMemo(
-    () => computeSheetPages(sheetItems, sheetSettings),
+    () =>
+      filterPagesByDuplexPass(
+        computeSheetPages(sheetItems, sheetSettings),
+        sheetSettings.duplexPass
+      ),
     [sheetItems, sheetSettings]
   );
+
+  // Counter Keyboard Shortcuts (↑/↓ select photo, Enter crop/add, Ctrl+Enter add, Ctrl+P print)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (qrOpen || pendingPdfUnlock || pendingPdfRange || counterOpen) return;
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isEditable) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        if (sheetItems.length > 0) {
+          e.preventDefault();
+          window.print();
+        }
+        return;
+      }
+
+      if (viewMode !== 'workspace') return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        setActionSignal({ type: 'add', seq: Date.now() });
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        setActionSignal({ type: 'advance', seq: Date.now() });
+        return;
+      }
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (intakeItems.length === 0) return;
+        e.preventDefault();
+        const curIdx = intakeItems.findIndex((i) => i.id === activeIntakeId);
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? curIdx < 0
+              ? 0
+              : (curIdx + 1) % intakeItems.length
+            : curIdx <= 0
+            ? intakeItems.length - 1
+            : curIdx - 1;
+        setActiveIntakeId(intakeItems[nextIdx].id);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    viewMode,
+    qrOpen,
+    pendingPdfUnlock,
+    pendingPdfRange,
+    counterOpen,
+    sheetItems.length,
+    intakeItems,
+    activeIntakeId,
+  ]);
 
   const inStudioMode = viewMode === 'workspace' || viewMode === 'sheet';
 
@@ -714,7 +991,7 @@ export default function App() {
                   : 'text-[#475569] hover:text-[#0F172A]'
               }`}
             >
-              Home
+              {t.navHome}
             </button>
             <button
               type="button"
@@ -725,7 +1002,7 @@ export default function App() {
                   : 'text-[#475569] hover:text-[#0F172A]'
               }`}
             >
-              Crop &amp; Clean
+              {t.navWorkspace}
             </button>
             <button
               type="button"
@@ -736,14 +1013,14 @@ export default function App() {
                   : 'text-[#475569] hover:text-[#0F172A]'
               }`}
             >
-              Full Sheet
+              {t.navSheet}
             </button>
             <button
               type="button"
               onClick={() => setQrOpen(true)}
               className="text-[#475569] hover:text-[#0F172A] transition-colors whitespace-nowrap shrink-0"
             >
-              Phone QR
+              {t.navQr}
             </button>
             <button
               type="button"
@@ -754,11 +1031,29 @@ export default function App() {
                   : 'text-[#475569] hover:text-[#0F172A]'
               }`}
             >
-              Install on PC
+              {t.navInstall}
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCounterOpen(true)}
+              title="Open Offline Shop Counter Billing & Cash/UPI Register"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9] whitespace-nowrap shrink-0"
+            >
+              <ReceiptIndianRupee className="h-3.5 w-3.5 text-[#047857]" />
+              {t.counterBtn}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLanguage((l) => (l === 'en' ? 'hi' : 'en'))}
+              title="Switch UI Language (English / हिन्दी)"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F1F5F9] whitespace-nowrap shrink-0"
+            >
+              <Languages className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              {language === 'en' ? 'हिं' : 'EN'}
+            </button>
             <PWAInstallButton />
             {inStudioMode ? (
               <button
@@ -768,7 +1063,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
               >
                 <Printer className="h-3.5 w-3.5" />
-                Print Sheet
+                {t.printSheet}
               </button>
             ) : (
               <button
@@ -776,7 +1071,7 @@ export default function App() {
                 onClick={() => setViewMode('workspace')}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] transition-colors whitespace-nowrap shrink-0"
               >
-                Open Studio
+                {t.openStudio}
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             )}
@@ -790,31 +1085,31 @@ export default function App() {
             onClick={() => setViewMode('home')}
             className={viewMode === 'home' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}
           >
-            Home
+            {t.navHome}
           </button>
           <button
             type="button"
             onClick={() => setViewMode('workspace')}
             className={viewMode === 'workspace' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}
           >
-            Studio
+            {t.navWorkspace}
           </button>
           <button
             type="button"
             onClick={() => setViewMode('sheet')}
             className={viewMode === 'sheet' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}
           >
-            Sheet
+            {t.navSheet}
           </button>
           <button type="button" onClick={() => setQrOpen(true)} className="text-[#475569]">
-            Phone QR
+            {t.navQr}
           </button>
           <button
             type="button"
             onClick={() => setViewMode('install')}
             className={viewMode === 'install' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}
           >
-            Install
+            {t.navInstall}
           </button>
         </div>
 
@@ -843,6 +1138,8 @@ export default function App() {
                 isScanning={isScanningFolder}
                 isWatchingFolder={isWatchingFolder}
                 isBatchProcessing={isBatchProcessing}
+                batchProgress={batchProgress}
+                language={language}
                 onSelect={setActiveIntakeId}
                 onOpenFolder={handleOpenFolder}
                 onRefreshFolder={handleRefreshFolder}
@@ -851,20 +1148,25 @@ export default function App() {
                 onOpenQR={() => setQrOpen(true)}
                 onLoadSample={handleLoadSample}
                 onAutoStackTopTwo={handleAutoStackTopTwo}
+                onBatchProcessAll={handleBatchProcessAll}
                 onRemoveItem={handleRemoveIntake}
                 onClearAll={handleClearIntake}
               />
 
               <CropCleanWorkspace
                 activeItem={activeIntakeItem}
+                language={language}
+                actionSignal={actionSignal}
                 onAddToSheet={handleAddToSheet}
                 onOpenFolder={handleOpenFolder}
                 onLoadSample={handleLoadSample}
+                onNotify={showToast}
               />
 
               <PageComposer
                 items={sheetItems}
                 settings={sheetSettings}
+                language={language}
                 onUpdateSettings={(patch) =>
                   setSheetSettings((prev) => ({ ...prev, ...patch }))
                 }
@@ -889,6 +1191,7 @@ export default function App() {
               items={sheetItems}
               settings={sheetSettings}
               fullWidth
+              language={language}
               onUpdateSettings={(patch) => setSheetSettings((prev) => ({ ...prev, ...patch }))}
               onSwapFirstTwo={() =>
                 setSheetItems((prev) =>
@@ -934,6 +1237,146 @@ export default function App() {
           </div>
         )}
 
+        {/* Password-Protected PDF Unlock Modal (e-Aadhaar / e-PAN / Bank PDFs) */}
+        {pendingPdfUnlock && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4">
+            <form
+              onSubmit={handleSubmitPdfPassword}
+              className="w-full max-w-sm rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl"
+            >
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0F172A]">
+                <Lock className="h-4 w-4 text-[#1D4ED8]" />
+                {language === 'hi' ? 'पासवर्ड-लॉक्ड PDF खोलें' : 'Unlock Protected PDF'}
+              </div>
+              <p className="mt-1.5 truncate text-xs font-medium text-[#475569]">
+                {pendingPdfUnlock.name}
+              </p>
+              <p className="mt-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-2 text-[11px] text-[#475569]">
+                {language === 'hi'
+                  ? 'ई-आधार पासवर्ड: नाम के पहले 4 अक्षर (CAPS) + जन्म वर्ष (जैसे ANIL1995) · ई-PAN: जन्मतिथि DDMMYYYY'
+                  : 'e-Aadhaar hint: First 4 letters of name in CAPS + Birth Year (e.g. ANIL1995) · e-PAN: DDMMYYYY'}
+              </p>
+              <input
+                type="password"
+                autoFocus
+                required
+                value={pdfPasswordInput}
+                onChange={(e) => setPdfPasswordInput(e.target.value)}
+                placeholder={language === 'hi' ? 'PDF पासवर्ड लिखें...' : 'Enter PDF password...'}
+                className="mt-3 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+              />
+              {pendingPdfUnlock.wrongPassword && (
+                <p className="mt-1.5 text-[11px] font-medium text-[#DC2626]">
+                  {language === 'hi'
+                    ? 'गलत पासवर्ड। कृपया दोबारा जांचें।'
+                    : 'Incorrect password. Please check CAPS / birth year and retry.'}
+                </p>
+              )}
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingPdfUnlock(null);
+                    setPdfPasswordInput('');
+                  }}
+                  className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F8FAFC]"
+                >
+                  {language === 'hi' ? 'छोड़ें' : 'Skip'}
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#1D4ED8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF]"
+                >
+                  {language === 'hi' ? 'PDF खोलें' : 'Unlock PDF'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Multi-Page PDF Range Picker Modal */}
+        {pendingPdfRange && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4">
+            <form
+              onSubmit={handleSubmitPdfRange}
+              className="w-full max-w-sm rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-xl"
+            >
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0F172A]">
+                <FileText className="h-4 w-4 text-[#1D4ED8]" />
+                {language === 'hi' ? 'PDF पेज चुनें' : 'Select PDF Pages to Import'}
+              </div>
+              <p className="mt-1.5 truncate text-xs font-medium text-[#475569]">
+                {pendingPdfRange.name} ({pendingPdfRange.totalPages} pages total)
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {[
+                  { label: '1-4', val: `1-${Math.min(4, pendingPdfRange.totalPages)}` },
+                  { label: '1-8', val: `1-${Math.min(8, pendingPdfRange.totalPages)}` },
+                  {
+                    label: 'Odd',
+                    val: Array.from(
+                      { length: Math.min(pendingPdfRange.totalPages, 40) },
+                      (_, i) => i + 1
+                    )
+                      .filter((p) => p % 2 === 1)
+                      .join(','),
+                  },
+                  {
+                    label: 'Even',
+                    val: Array.from(
+                      { length: Math.min(pendingPdfRange.totalPages, 40) },
+                      (_, i) => i + 1
+                    )
+                      .filter((p) => p % 2 === 0)
+                      .join(','),
+                  },
+                  {
+                    label: `First ${Math.min(20, pendingPdfRange.totalPages)}`,
+                    val: `1-${Math.min(20, pendingPdfRange.totalPages)}`,
+                  },
+                ].map((q) => (
+                  <button
+                    key={q.label}
+                    type="button"
+                    onClick={() => setPdfRangeInput(q.val)}
+                    className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 text-[11px] font-medium text-[#334155] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                autoFocus
+                required
+                value={pdfRangeInput}
+                onChange={(e) => setPdfRangeInput(e.target.value)}
+                placeholder="e.g. 1-4, 7, 10-12"
+                className="mt-3 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-[#64748B]">
+                Max 32 pages per batch to keep 2 GB RAM PCs fast.
+              </p>
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingPdfRange(null)}
+                  className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F8FAFC]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isExtractingRange}
+                  className="rounded-lg bg-[#1D4ED8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+                >
+                  {isExtractingRange ? 'Loading Pages...' : 'Import Selected'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {/* Action Feedback Toast */}
         {toast && (
           <div className="fixed right-5 bottom-5 z-50 rounded-lg border border-[#CBD5E1] bg-[#0F172A] px-4 py-2 text-xs font-medium text-white shadow-md">
@@ -942,6 +1385,13 @@ export default function App() {
         )}
 
         <OfflineIndicator />
+
+        <CounterBillingModal
+          isOpen={counterOpen}
+          language={language}
+          onClose={() => setCounterOpen(false)}
+          onNotify={showToast}
+        />
 
         <QRBridgeModal
           isOpen={qrOpen}
@@ -974,13 +1424,46 @@ export default function App() {
                   width: `${placed.wMm}mm`,
                   height: `${placed.hMm}mm`,
                   border: sheetSettings.showCutGuides ? '0.25mm dashed #94A3B8' : 'none',
+                  overflow: 'hidden',
                 }}
               >
                 <img
                   src={placed.item.dataUrl}
                   alt={placed.item.name}
-                  style={{ width: '100%', height: '100%', objectFit: 'fill', display: 'block' }}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'fill',
+                    display: 'block',
+                    transform: sheetSettings.mirrorMode ? 'scaleX(-1)' : undefined,
+                  }}
                 />
+                {sheetSettings.watermarkText.trim() && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    <span
+                      style={{
+                        transform: 'rotate(-24deg)',
+                        fontSize: '11pt',
+                        fontWeight: 800,
+                        letterSpacing: '0.08em',
+                        textTransform: 'uppercase',
+                        color: 'rgba(15, 23, 42, 0.28)',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {sheetSettings.watermarkText}
+                    </span>
+                  </div>
+                )}
               </div>
             ))}
           </div>
