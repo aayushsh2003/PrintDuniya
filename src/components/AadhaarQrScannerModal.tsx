@@ -288,7 +288,7 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
                 className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 text-[11px] font-medium text-[#334155] hover:bg-[#F1F5F9]"
               >
                 <RefreshCw className="h-3 w-3" />
-                Switch Camera
+                {language === 'hi' ? 'कैमरा बदलें' : 'Switch Camera'}
               </button>
             )}
           </div>
@@ -315,7 +315,9 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
             >
               <ImageUp className="h-3.5 w-3.5 text-[#1D4ED8]" />
               {isScanningFile
-                ? 'Reading QR...'
+                ? language === 'hi'
+                  ? 'QR पढ़ा जा रहा है...'
+                  : 'Reading QR...'
                 : language === 'hi'
                 ? 'फ़ोटो से QR स्कैन करें'
                 : 'Scan from Image File'}
@@ -325,7 +327,7 @@ export const AadhaarQrScannerModal: React.FC<AadhaarQrScannerModalProps> = ({
               onClick={onClose}
               className="rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs font-medium text-[#475569] hover:bg-[#F8FAFC]"
             >
-              Close
+              {language === 'hi' ? 'बंद करें' : 'Close'}
             </button>
           </div>
         </div>

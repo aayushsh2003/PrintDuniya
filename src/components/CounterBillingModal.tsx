@@ -110,6 +110,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
   const [customerAddress, setCustomerAddress] = useState('');
   const [customerMaskedUid, setCustomerMaskedUid] = useState('');
   const [lastReceipt, setLastReceipt] = useState<CounterReceiptData | null>(null);
+  const isHi = language === 'hi';
 
   useEffect(() => {
     try {
@@ -303,12 +304,13 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
         <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
           <div>
             <h2 className="text-sm font-bold text-[#0F172A]">
-              {language === 'hi'
+              {isHi
                 ? 'ऑफ़लाइन काउंटर बिल और दैनिक रजिस्टर'
                 : 'Offline Shop Counter & Daily Register'}
             </h2>
             <p className="mt-0.5 font-mono text-[11px] text-[#475569] tabular-nums">
-              Today: ₹{todayTotals.total} ({todayTotals.count} jobs · Cash ₹{todayTotals.cash} · UPI ₹
+              {isHi ? 'आज' : 'Today'}: ₹{todayTotals.total} ({todayTotals.count}{' '}
+              {isHi ? 'काम' : 'jobs'} · {isHi ? 'नकद' : 'Cash'} ₹{todayTotals.cash} · UPI ₹
               {todayTotals.upi})
             </p>
           </div>
@@ -324,7 +326,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
               title="Set Shop Name & UPI ID for instant payment QR"
             >
               <Store className="h-3.5 w-3.5" />
-              Shop / UPI
+              {isHi ? 'दुकान / UPI' : 'Shop / UPI'}
             </button>
             <button
               type="button"
@@ -336,7 +338,13 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
               }`}
             >
               <Settings2 className="h-3.5 w-3.5" />
-              {editingRates ? 'Done Rates' : 'Edit Rates'}
+              {editingRates
+                ? isHi
+                  ? 'रेट सेव'
+                  : 'Done Rates'
+                : isHi
+                ? 'रेट बदलें'
+                : 'Edit Rates'}
             </button>
             <button
               type="button"
@@ -353,14 +361,14 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
           <div className="grid grid-cols-1 gap-2 border-b border-[#E2E8F0] bg-[#EFF6FF]/60 px-5 py-2.5 text-xs sm:grid-cols-2">
             <input
               type="text"
-              placeholder="Shop Name (on printed receipt)"
+              placeholder={isHi ? 'दुकान का नाम (रसीद पर छपेगा)' : 'Shop Name (on printed receipt)'}
               value={shopProfile.shopName}
               onChange={(e) => setShopProfile((p) => ({ ...p, shopName: e.target.value }))}
               className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
             />
             <input
               type="text"
-              placeholder="Shop UPI ID (e.g. 98xxxxxxxx@ybl)"
+              placeholder={isHi ? 'दुकान UPI ID (जैसे 98xxxxxxxx@ybl)' : 'Shop UPI ID (e.g. 98xxxxxxxx@ybl)'}
               value={shopProfile.upiId}
               onChange={(e) => setShopProfile((p) => ({ ...p, upiId: e.target.value }))}
               className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-mono text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
@@ -372,7 +380,13 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
           {/* Left: Service Rate Buttons */}
           <div className="border-b border-[#E2E8F0] p-4 md:border-r md:border-b-0">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
-              {editingRates ? 'Customize Shop Rates (₹)' : 'Tap Service to Add to Bill'}
+              {editingRates
+                ? isHi
+                  ? 'दुकान के रेट बदलें (₹)'
+                  : 'Customize Shop Rates (₹)'
+                : isHi
+                ? 'बिल में जोड़ने के लिए सेवा चुनें'
+                : 'Tap Service to Add to Bill'}
             </p>
             <div className="mt-2.5 grid grid-cols-2 gap-2">
               {services.map((svc) => {
@@ -501,7 +515,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
 
               <div className="flex items-center justify-between">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
-                  Current Customer Bill
+                  {isHi ? 'वर्तमान ग्राहक बिल' : 'Current Customer Bill'}
                 </p>
                 {billTotal > 0 && (
                   <button
@@ -512,14 +526,16 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                     }}
                     className="text-[11px] font-medium text-[#DC2626] hover:underline"
                   >
-                    Clear Bill
+                    {isHi ? 'बिल साफ़ करें' : 'Clear Bill'}
                   </button>
                 )}
               </div>
 
               {billItems.length === 0 ? (
                 <p className="mt-2.5 rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-3 text-center text-xs text-[#64748B]">
-                  Tap services on the left to calculate bill &amp; change.
+                  {isHi
+                    ? 'बिल और खुले पैसे जोड़ने के लिए बाईं ओर से सेवा चुनें।'
+                    : 'Tap services on the left to calculate bill & change.'}
                 </p>
               ) : (
                 <div className="mt-2 space-y-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
@@ -534,7 +550,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                     </div>
                   ))}
                   <div className="flex items-center justify-between border-t border-[#CBD5E1] pt-2 text-sm font-bold text-[#0F172A]">
-                    <span>Total</span>
+                    <span>{isHi ? 'कुल राशि' : 'Total'}</span>
                     <span className="font-mono text-[#1D4ED8] tabular-nums">₹{billTotal}</span>
                   </div>
                 </div>
@@ -543,7 +559,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
               {/* Change Calculator */}
               <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs">
                 <label className="flex items-center gap-2 text-[#475569]">
-                  <span>Cash Given ₹</span>
+                  <span>{isHi ? 'नकद मिले ₹' : 'Cash Given ₹'}</span>
                   <input
                     type="number"
                     min={0}
@@ -558,7 +574,11 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                     changeToReturn >= 0 ? 'text-[#047857]' : 'text-[#DC2626]'
                   }`}
                 >
-                  {paidNum > 0 ? `Return ₹${changeToReturn}` : 'Change: ₹0'}
+                  {paidNum > 0
+                    ? `${isHi ? 'वापस ₹' : 'Return ₹'}${changeToReturn}`
+                    : isHi
+                    ? 'वापसी: ₹0'
+                    : 'Change: ₹0'}
                 </span>
               </div>
 
@@ -572,10 +592,14 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                   />
                   <div className="min-w-0 text-[11px]">
                     <p className="font-bold text-[#065F46]">
-                      Scan &amp; Pay ₹{billTotal} (UPI)
+                      {isHi ? `स्कैन करें और ₹${billTotal} दें (UPI)` : `Scan & Pay ₹${billTotal} (UPI)`}
                     </p>
                     <p className="truncate font-mono text-[#047857]">{shopProfile.upiId}</p>
-                    <p className="text-[#475569]">Works offline in any UPI app (GPay/PhonePe/Paytm)</p>
+                    <p className="text-[#475569]">
+                      {isHi
+                        ? 'सभी UPI ऐप (GPay/PhonePe/Paytm) पर तुरंत काम करे'
+                        : 'Works offline in any UPI app (GPay/PhonePe/Paytm)'}
+                    </p>
                   </div>
                 </div>
               )}
@@ -589,7 +613,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                   className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#1D4ED8] px-2 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-45"
                 >
                   <Banknote className="h-3.5 w-3.5" />
-                  Cash
+                  {isHi ? 'नकद' : 'Cash'}
                 </button>
                 <button
                   type="button"
@@ -608,7 +632,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                   title="Print customer billing receipt"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  Receipt
+                  {isHi ? 'रसीद' : 'Receipt'}
                 </button>
                 <button
                   type="button"
@@ -617,7 +641,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                   className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-45"
                 >
                   <Copy className="h-3.5 w-3.5" />
-                  Copy
+                  {isHi ? 'कॉपी' : 'Copy'}
                 </button>
               </div>
             </div>
@@ -626,7 +650,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
             <div className="mt-4 border-t border-[#E2E8F0] pt-3">
               <div className="flex items-center justify-between">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
-                  Today&apos;s Log ({sales.length})
+                  {isHi ? `आज की बिक्री (${sales.length})` : `Today's Log (${sales.length})`}
                 </p>
                 {sales.length > 0 && (
                   <div className="flex items-center gap-3">
@@ -650,7 +674,7 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                         a.click();
                         a.remove();
                         setTimeout(() => URL.revokeObjectURL(url), 4000);
-                        onNotify('Exported daily sales register CSV');
+                        onNotify(isHi ? 'आज का रजिस्टर CSV सेव हो गया' : 'Exported daily sales register CSV');
                       }}
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1D4ED8] hover:underline"
                     >
@@ -663,14 +687,16 @@ export const CounterBillingModal: React.FC<CounterBillingModalProps> = ({
                       className="inline-flex items-center gap-1 text-[11px] text-[#64748B] hover:text-[#DC2626]"
                     >
                       <Trash2 className="h-3 w-3" />
-                      Reset Day
+                      {isHi ? 'दिन साफ़' : 'Reset Day'}
                     </button>
                   </div>
                 )}
               </div>
               <div className="mt-1.5 max-h-28 space-y-1 overflow-y-auto text-[11px]">
                 {sales.length === 0 ? (
-                  <p className="text-[#94A3B8]">No recorded sales yet today.</p>
+                  <p className="text-[#94A3B8]">
+                    {isHi ? 'आज अभी कोई बिक्री दर्ज नहीं हुई।' : 'No recorded sales yet today.'}
+                  </p>
                 ) : (
                   sales.slice(0, 15).map((s) => (
                     <div

@@ -210,9 +210,13 @@ export default function App() {
   const handleSaveStamp = useCallback(
     (stamp: FormStampAsset) => {
       setSavedStamps((prev) => [stamp, ...prev].slice(0, 8));
-      showToast(`Pinned "${stamp.label}" — open any Form & click Form Overlay to paste`);
+      showToast(
+        language === 'hi'
+          ? `"${stamp.label}" पिन हो गया — कोई भी फ़ॉर्म खोलकर फ़ॉर्म ओवरले से चिपकाएं`
+          : `Pinned "${stamp.label}" — open any Form & click Form Overlay to paste`
+      );
     },
-    [showToast]
+    [showToast, language]
   );
 
   const handleAddGeneratedSheetItem = useCallback(
@@ -234,6 +238,7 @@ export default function App() {
   }, [sheetSettings]);
 
   useEffect(() => {
+    document.documentElement.lang = language === 'hi' ? 'hi' : 'en';
     try {
       localStorage.setItem(LANG_STORAGE_KEY, language);
     } catch {
@@ -402,7 +407,9 @@ export default function App() {
             const created = await ingestFiles(files, 'folder', false);
             if (created[0]) setActiveIntakeId(created[0].id);
             showToast(
-              `Auto-loaded ${files.length} new file${files.length > 1 ? 's' : ''}: ${files[0].name}`
+              language === 'hi'
+                ? `${files.length} नई फ़ाइल ऑटो-लोड हुई: ${files[0].name}`
+                : `Auto-loaded ${files.length} new file${files.length > 1 ? 's' : ''}: ${files[0].name}`
             );
           }
           return;
@@ -411,21 +418,31 @@ export default function App() {
         setFolderName(handle.name);
         await ingestFiles(files, 'folder', true);
         if (files.length === 0) {
-          showToast('No image or PDF files found in this folder.');
+          showToast(
+            language === 'hi'
+              ? 'इस फ़ोल्डर में कोई फ़ोटो या PDF फ़ाइल नहीं मिली।'
+              : 'No image or PDF files found in this folder.'
+          );
         } else {
           showToast(
-            `Loaded newest ${Math.min(files.length, MAX_FOLDER_SCAN)} files from ${handle.name}`
+            language === 'hi'
+              ? `${handle.name} से सबसे नई ${Math.min(files.length, MAX_FOLDER_SCAN)} फ़ाइलें लोड हुईं`
+              : `Loaded newest ${Math.min(files.length, MAX_FOLDER_SCAN)} files from ${handle.name}`
           );
         }
       } catch {
         if (!incremental) {
-          showToast('Could not read folder. Try selecting files manually.');
+          showToast(
+            language === 'hi'
+              ? 'फ़ोल्डर पढ़ा नहीं जा सका। कृपया फ़ाइलें मैन्युअल चुनें।'
+              : 'Could not read folder. Try selecting files manually.'
+          );
         }
       } finally {
         if (!incremental) setIsScanningFolder(false);
       }
     },
-    [ingestFiles, showToast]
+    [ingestFiles, showToast, language]
   );
 
   const handleOpenFolder = useCallback(async () => {
@@ -477,16 +494,24 @@ export default function App() {
         }
       }
       if (entries.length === 0) {
-        showToast('No supported image or PDF files selected.');
+        showToast(
+          language === 'hi'
+            ? 'कोई समर्थित फ़ोटो या PDF फ़ाइल नहीं चुनी गई।'
+            : 'No supported image or PDF files selected.'
+        );
         return;
       }
       const created = await ingestFiles(entries, source, replaceFolder);
       if (!replaceFolder && created[0]) {
         setActiveIntakeId(created[0].id);
       }
-      showToast(`Added ${entries.length} file${entries.length > 1 ? 's' : ''}`);
+      showToast(
+        language === 'hi'
+          ? `${entries.length} फ़ाइल जोड़ी गई`
+          : `Added ${entries.length} file${entries.length > 1 ? 's' : ''}`
+      );
     },
-    [ingestFiles, showToast]
+    [ingestFiles, showToast, language]
   );
 
   const handleLoadSample = useCallback(async () => {
@@ -500,8 +525,12 @@ export default function App() {
       'sample'
     );
     setViewMode('workspace');
-    showToast('Loaded Sample Front & Back ID cards');
-  }, [ingestFiles, showToast]);
+    showToast(
+      language === 'hi'
+        ? 'सैंपल फ्रंट और बैक ID कार्ड लोड हो गए'
+        : 'Loaded Sample Front & Back ID cards'
+    );
+  }, [ingestFiles, showToast, language]);
 
   const handleSubmitPdfPassword = useCallback(
     async (e: React.FormEvent) => {
@@ -517,10 +546,14 @@ export default function App() {
       if (created.length > 0) {
         setActiveIntakeId(created[0].id);
         setViewMode('workspace');
-        showToast(`Unlocked ${target.name} (${created.length} page${created.length > 1 ? 's' : ''})`);
+        showToast(
+          language === 'hi'
+            ? `${target.name} अनलॉक हो गया (${created.length} पेज)`
+            : `Unlocked ${target.name} (${created.length} page${created.length > 1 ? 's' : ''})`
+        );
       }
     },
-    [pendingPdfUnlock, pdfPasswordInput, ingestFiles, showToast]
+    [pendingPdfUnlock, pdfPasswordInput, ingestFiles, showToast, language]
   );
 
   const handleSubmitPdfRange = useCallback(
@@ -529,7 +562,11 @@ export default function App() {
       if (!pendingPdfRange) return;
       const selected = parsePageRangeInput(pdfRangeInput, pendingPdfRange.totalPages);
       if (selected.length === 0) {
-        showToast('Enter valid page numbers (e.g. 1-4, 7)');
+        showToast(
+          language === 'hi'
+            ? 'सही पेज नंबर दर्ज करें (जैसे 1-4, 7)'
+            : 'Enter valid page numbers (e.g. 1-4, 7)'
+        );
         return;
       }
       setIsExtractingRange(true);
@@ -547,14 +584,16 @@ export default function App() {
           setActiveIntakeId(created[0].id);
           setViewMode('workspace');
           showToast(
-            `Imported ${created.length} page${created.length > 1 ? 's' : ''} from ${target.name}`
+            language === 'hi'
+              ? `${target.name} से ${created.length} पेज इम्पोर्ट हुए`
+              : `Imported ${created.length} page${created.length > 1 ? 's' : ''} from ${target.name}`
           );
         }
       } finally {
         setIsExtractingRange(false);
       }
     },
-    [pendingPdfRange, pdfRangeInput, ingestFiles, showToast]
+    [pendingPdfRange, pdfRangeInput, ingestFiles, showToast, language]
   );
 
   const handleAutoStackTopTwo = useCallback(async () => {
@@ -578,7 +617,7 @@ export default function App() {
         builtSlots.push({
           id: `${item.id}_${Date.now()}_${i}`,
           docId: item.id,
-          label: i === 0 ? 'Front' : 'Back',
+          label: i === 0 ? (language === 'hi' ? 'फ्रंट' : 'Front') : language === 'hi' ? 'बैक' : 'Back',
           name: item.name,
           dataUrl,
           width: cleaned.width,
@@ -595,13 +634,21 @@ export default function App() {
 
       setSheetItems(builtSlots);
       setSheetSettings((s) => ({ ...s, layoutMode: 'id-stack' }));
-      showToast('Auto-cropped & stacked Front + Back ID pair');
+      showToast(
+        language === 'hi'
+          ? 'फ्रंट + बैक ID पेयर ऑटो-क्रॉप होकर शीट पर लग गए'
+          : 'Auto-cropped & stacked Front + Back ID pair'
+      );
     } catch {
-      showToast('Could not auto-stack photos. Try adjusting corners manually.');
+      showToast(
+        language === 'hi'
+          ? 'फ़ोटो ऑटो-स्टैक नहीं हो सकी। कृपया मैन्युअल कोने सेट करें।'
+          : 'Could not auto-stack photos. Try adjusting corners manually.'
+      );
     } finally {
       setIsBatchProcessing(false);
     }
-  }, [intakeItems, showToast]);
+  }, [intakeItems, showToast, language]);
 
   const handleBatchProcessAll = useCallback(
     async (targetItems: IntakeItem[]) => {
@@ -646,15 +693,23 @@ export default function App() {
           layoutMode:
             builtSlots.length > 4 ? 'grid-4up' : builtSlots.length > 2 ? 'two-up' : 'full-page',
         }));
-        showToast(`Batch cleaned & added ${builtSlots.length} documents to sheet`);
+        showToast(
+          language === 'hi'
+            ? `${builtSlots.length} डॉक्यूमेंट बैच-क्लीन होकर शीट में जुड़ गए`
+            : `Batch cleaned & added ${builtSlots.length} documents to sheet`
+        );
       } catch {
-        showToast('Batch processing hit an unreadable file. Try cleaning individually.');
+        showToast(
+          language === 'hi'
+            ? 'बैच प्रोसेसिंग में कोई फ़ाइल पढ़ी नहीं जा सकी। कृपया अलग से साफ़ करें।'
+            : 'Batch processing hit an unreadable file. Try cleaning individually.'
+        );
       } finally {
         setBatchProgress(null);
         setIsBatchProcessing(false);
       }
     },
-    [showToast]
+    [showToast, language]
   );
 
   useEffect(() => {
@@ -680,12 +735,14 @@ export default function App() {
         const created = await ingestFiles(pasted, 'paste');
         if (created[0]) setActiveIntakeId(created[0].id);
         setViewMode('workspace');
-        showToast('Pasted image from clipboard');
+        showToast(
+          language === 'hi' ? 'क्लिपबोर्ड से फ़ोटो पेस्ट हो गई' : 'Pasted image from clipboard'
+        );
       }
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [ingestFiles, showToast]);
+  }, [ingestFiles, showToast, language]);
 
   // Auto-Watch picked PC/WhatsApp/Phone-MTP folder every 3 seconds for newly downloaded files
   useEffect(() => {
@@ -709,8 +766,10 @@ export default function App() {
     setQrReceivedCount(0);
     setQrConnected(false);
     setQrSessionId(next);
-    showToast(`Created new QR session ${next}`);
-  }, [showToast]);
+    showToast(
+      language === 'hi' ? `नया QR सेशन बनाया गया ${next}` : `Created new QR session ${next}`
+    );
+  }, [showToast, language]);
 
   useEffect(() => {
     let disposed = false;
@@ -749,7 +808,11 @@ export default function App() {
         setQrReceivedCount((c) => c + 1);
         if (created[0]) setActiveIntakeId(created[0].id);
         setViewMode('workspace');
-        showToast(`Received ${meta.name} from connected phone`);
+        showToast(
+          language === 'hi'
+            ? `कनेक्टेड फ़ोन से ${meta.name} प्राप्त हुई`
+            : `Received ${meta.name} from connected phone`
+        );
 
         fetch(`/api/qr/${encodeURIComponent(qrSessionId)}/file/${encodeURIComponent(meta.id)}`, {
           method: 'DELETE',
@@ -814,7 +877,7 @@ export default function App() {
       window.clearInterval(pollTimer);
       es.close();
     };
-  }, [qrSessionId, ingestFiles, showToast]);
+  }, [qrSessionId, ingestFiles, showToast, language]);
 
   const activeIntakeItem = useMemo(
     () => intakeItems.find((i) => i.id === activeIntakeId) || null,
@@ -827,7 +890,16 @@ export default function App() {
         const newSlot: SheetSlotItem = {
           id: doc.id,
           docId: doc.id,
-          label: slotHint === 'front' ? 'Front' : slotHint === 'back' ? 'Back' : undefined,
+          label:
+            slotHint === 'front'
+              ? language === 'hi'
+                ? 'फ्रंट'
+                : 'Front'
+              : slotHint === 'back'
+              ? language === 'hi'
+                ? 'बैक'
+                : 'Back'
+              : undefined,
           name: doc.name,
           dataUrl: doc.dataUrl,
           width: doc.width,
@@ -852,13 +924,19 @@ export default function App() {
 
       showToast(
         slotHint === 'front'
-          ? 'Updated ID Front (Top) on sheet'
+          ? language === 'hi'
+            ? 'शीट पर ID फ्रंट (ऊपर) अपडेट हो गया'
+            : 'Updated ID Front (Top) on sheet'
           : slotHint === 'back'
-          ? 'Updated ID Back (Bottom) on sheet'
+          ? language === 'hi'
+            ? 'शीट पर ID बैक (नीचे) अपडेट हो गया'
+            : 'Updated ID Back (Bottom) on sheet'
+          : language === 'hi'
+          ? 'साफ़ की गई फ़ोटो शीट में जुड़ गई'
           : 'Added cleaned image to sheet'
       );
     },
-    [showToast]
+    [showToast, language]
   );
 
   const handleMoveSheetItem = useCallback((index: number, direction: -1 | 1) => {
@@ -878,12 +956,12 @@ export default function App() {
         {
           ...item,
           id: `${item.id}_copy_${Date.now()}`,
-          label: item.label ? `${item.label} Copy` : undefined,
+          label: item.label ? `${item.label} ${language === 'hi' ? 'कॉपी' : 'Copy'}` : undefined,
         },
       ]);
-      showToast('Duplicated item on sheet');
+      showToast(language === 'hi' ? 'शीट पर आइटम की कॉपी बन गई' : 'Duplicated item on sheet');
     },
-    [showToast]
+    [showToast, language]
   );
 
   const handleRotateSheetItem = useCallback(
@@ -1112,7 +1190,7 @@ export default function App() {
               <Languages className="h-3.5 w-3.5 text-[#1D4ED8]" />
               {language === 'en' ? 'हिं' : 'EN'}
             </button>
-            <PWAInstallButton />
+            <PWAInstallButton language={language} />
             {inStudioMode ? (
               <button
                 type="button"
@@ -1175,6 +1253,7 @@ export default function App() {
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
           {viewMode === 'home' ? (
             <HomePage
+              language={language}
               onOpenStudio={() => setViewMode('workspace')}
               onTrySample={handleLoadSample}
               onOpenInstall={() => setViewMode('install')}
@@ -1183,6 +1262,7 @@ export default function App() {
             />
           ) : viewMode === 'install' ? (
             <InstallSetupView
+              language={language}
               onBackToWorkspace={() => setViewMode('workspace')}
               onOpenQR={() => setQrOpen(true)}
               onNotify={showToast}
@@ -1296,7 +1376,9 @@ export default function App() {
         {isDragOver && (
           <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#1D4ED8]/10 border-4 border-dashed border-[#1D4ED8]">
             <div className="rounded-xl border border-[#E2E8F0] bg-white px-6 py-4 text-sm font-semibold text-[#1D4ED8] shadow-lg">
-              Drop customer document photos anywhere to auto-crop
+              {language === 'hi'
+                ? 'ऑटो-क्रॉप के लिए ग्राहक के डॉक्यूमेंट या फ़ोटो यहाँ छोड़ें'
+                : 'Drop customer document photos anywhere to auto-crop'}
             </div>
           </div>
         )}
@@ -1370,14 +1452,18 @@ export default function App() {
                 {language === 'hi' ? 'PDF पेज चुनें' : 'Select PDF Pages to Import'}
               </div>
               <p className="mt-1.5 truncate text-xs font-medium text-[#475569]">
-                {pendingPdfRange.name} ({pendingPdfRange.totalPages} pages total)
+                {pendingPdfRange.name} (
+                {language === 'hi'
+                  ? `कुल ${pendingPdfRange.totalPages} पेज`
+                  : `${pendingPdfRange.totalPages} pages total`}
+                )
               </p>
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {[
                   { label: '1-4', val: `1-${Math.min(4, pendingPdfRange.totalPages)}` },
                   { label: '1-8', val: `1-${Math.min(8, pendingPdfRange.totalPages)}` },
                   {
-                    label: 'Odd',
+                    label: language === 'hi' ? 'विषम (Odd)' : 'Odd',
                     val: Array.from(
                       { length: Math.min(pendingPdfRange.totalPages, 40) },
                       (_, i) => i + 1
@@ -1386,7 +1472,7 @@ export default function App() {
                       .join(','),
                   },
                   {
-                    label: 'Even',
+                    label: language === 'hi' ? 'सम (Even)' : 'Even',
                     val: Array.from(
                       { length: Math.min(pendingPdfRange.totalPages, 40) },
                       (_, i) => i + 1
@@ -1395,7 +1481,10 @@ export default function App() {
                       .join(','),
                   },
                   {
-                    label: `First ${Math.min(20, pendingPdfRange.totalPages)}`,
+                    label:
+                      language === 'hi'
+                        ? `शुरुआती ${Math.min(20, pendingPdfRange.totalPages)}`
+                        : `First ${Math.min(20, pendingPdfRange.totalPages)}`,
                     val: `1-${Math.min(20, pendingPdfRange.totalPages)}`,
                   },
                 ].map((q) => (
@@ -1419,7 +1508,9 @@ export default function App() {
                 className="mt-3 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
               />
               <p className="mt-1 text-[11px] text-[#64748B]">
-                Max 32 pages per batch to keep 2 GB RAM PCs fast.
+                {language === 'hi'
+                  ? '2 GB RAM PC तेज़ रखने के लिए एक बार में अधिकतम 32 पेज।'
+                  : 'Max 32 pages per batch to keep 2 GB RAM PCs fast.'}
               </p>
               <div className="mt-4 flex items-center justify-end gap-2">
                 <button
@@ -1427,14 +1518,20 @@ export default function App() {
                   onClick={() => setPendingPdfRange(null)}
                   className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F8FAFC]"
                 >
-                  Cancel
+                  {language === 'hi' ? 'रद्द करें' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   disabled={isExtractingRange}
                   className="rounded-lg bg-[#1D4ED8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
                 >
-                  {isExtractingRange ? 'Loading Pages...' : 'Import Selected'}
+                  {isExtractingRange
+                    ? language === 'hi'
+                      ? 'पेज लोड हो रहे हैं...'
+                      : 'Loading Pages...'
+                    : language === 'hi'
+                    ? 'चुने पेज खोलें'
+                    : 'Import Selected'}
                 </button>
               </div>
             </form>
@@ -1448,7 +1545,7 @@ export default function App() {
           </div>
         )}
 
-        <OfflineIndicator />
+        <OfflineIndicator language={language} />
 
         <CounterBillingModal
           isOpen={counterOpen}
@@ -1463,6 +1560,7 @@ export default function App() {
           sessionId={qrSessionId}
           connected={qrConnected}
           receivedCount={qrReceivedCount}
+          language={language}
           onResetSession={handleResetQrSession}
           onClose={() => setQrOpen(false)}
         />

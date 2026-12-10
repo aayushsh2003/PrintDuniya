@@ -95,6 +95,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
   onNotify,
 }) => {
   const copy = UI_COPY[language];
+  const isHi = language === 'hi';
   const [stage, setStage] = useState<StageMode>('crop');
   const [rotation, setRotation] = useState(0);
   const [straightenDeg, setStraightenDeg] = useState(0);
@@ -451,7 +452,9 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
       const shortName = activeItem.name.replace(/\.[^.]+$/, '').slice(0, 14);
       onSaveStamp({
         id: `stamp_${Date.now()}`,
-        label: isSig ? `Sign · ${shortName}` : `Photo · ${shortName}`,
+        label: isSig
+          ? `${isHi ? 'साइन' : 'Sign'} · ${shortName}`
+          : `${isHi ? 'फ़ोटो' : 'Photo'} · ${shortName}`,
         kind: isSig ? 'signature' : 'photo',
         dataUrl,
         width: compositedHi.width,
@@ -537,7 +540,15 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
       a.click();
       a.remove();
       if (revokeAfter) setTimeout(() => URL.revokeObjectURL(url), 4000);
-      onNotify?.(transparentSig ? 'Saved transparent signature PNG' : 'Saved cleaned PNG');
+      onNotify?.(
+        transparentSig
+          ? isHi
+            ? 'ट्रांसपेरेंट हस्ताक्षर PNG सेव हो गया'
+            : 'Saved transparent signature PNG'
+          : isHi
+          ? 'साफ़ किया गया PNG सेव हो गया'
+          : 'Saved cleaned PNG'
+      );
       cleanupCanvasSet(built);
     } finally {
       setIsProcessing(false);
@@ -561,7 +572,11 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      onNotify?.(`Saved ${actualKb} KB JPEG (target ≤ ${targetKb} KB)`);
+      onNotify?.(
+        isHi
+          ? `${actualKb} KB JPEG सेव हो गया (लक्ष्य ≤ ${targetKb} KB)`
+          : `Saved ${actualKb} KB JPEG (target ≤ ${targetKb} KB)`
+      );
       cleanupCanvasSet(built);
     } finally {
       setIsProcessing(false);
@@ -591,11 +606,12 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
         <div className="max-w-md rounded-xl border border-[#E2E8F0] bg-white p-7">
           <ScanLine className="mx-auto h-10 w-10 text-[#1D4ED8]" />
           <h2 className="mt-4 text-lg font-semibold text-[#0F172A]">
-            Select or drop a customer document photo
+            {isHi ? 'ग्राहक के डॉक्यूमेंट की फ़ोटो चुनें या यहाँ छोड़ें' : 'Select or drop a customer document photo'}
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-[#475569]">
-            PrintDuniya automatically detects the 4 corners, cleans shadows and sharpens text like
-            Picture Manager Auto-Correct, and builds ready-to-print A4 sheets or Word files.
+            {isHi
+              ? 'PrintDuniya अपने आप चारों कोने पहचानता है, परछाईं साफ़ करके टेक्स्ट तेज़ करता है और प्रिंट-रेडी A4 शीट या Word फ़ाइल बनाता है।'
+              : 'PrintDuniya automatically detects the 4 corners, cleans shadows and sharpens text like Picture Manager Auto-Correct, and builds ready-to-print A4 sheets or Word files.'}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button
@@ -603,22 +619,22 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               onClick={onOpenFolder}
               className="rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E40AF] whitespace-nowrap"
             >
-              Pick WhatsApp Folder
+              {copy.pickFolder}
             </button>
             <button
               type="button"
               onClick={onLoadSample}
               className="rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap"
             >
-              Try Sample ID Pair
+              {isHi ? 'सैंपल ID पेयर चलाकर देखें' : 'Try Sample ID Pair'}
             </button>
           </div>
           <p className="mt-4 text-xs text-[#64748B]">
-            Tip: Press{' '}
+            {isHi ? 'टिप: WhatsApp Desktop में कोई भी फ़ोटो कॉपी करके सीधे ' : 'Tip: Press '}
             <kbd className="rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-[11px]">
               Ctrl+V
             </kbd>{' '}
-            after copying any photo inside WhatsApp Desktop.
+            {isHi ? 'दबाकर पेस्ट करें।' : 'after copying any photo inside WhatsApp Desktop.'}
           </p>
         </div>
       </section>
@@ -692,12 +708,12 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                   type="button"
                   onClick={() => setCardPresetOpen((o) => !o)}
                   className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
-                  title="Quick crop zones for Indian govt cards"
+                  title={isHi ? 'भारतीय सरकारी कार्ड के लिए त्वरित क्रॉप ज़ोन' : 'Quick crop zones for Indian govt cards'}
                 >
-                  Card Presets ▾
+                  {isHi ? 'कार्ड प्रीसेट ▾' : 'Card Presets ▾'}
                 </button>
                 {cardPresetOpen && (
-                  <div className="absolute top-full right-0 z-30 mt-1.5 w-48 rounded-lg border border-[#E2E8F0] bg-white p-1.5 shadow-lg">
+                  <div className="absolute top-full right-0 z-30 mt-1.5 w-52 rounded-lg border border-[#E2E8F0] bg-white p-1.5 shadow-lg">
                     <button
                       type="button"
                       onClick={() => {
@@ -707,7 +723,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                       }}
                       className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
                     >
-                      {copy.eAadhaarZone} (Bottom)
+                      {copy.eAadhaarZone} ({isHi ? 'नीचे' : 'Bottom'})
                     </button>
                     <button
                       type="button"
@@ -718,7 +734,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                       }}
                       className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
                     >
-                      e-PAN Card (Bottom)
+                      {isHi ? 'ई-पैन कार्ड (नीचे)' : 'e-PAN Card (Bottom)'}
                     </button>
                     <button
                       type="button"
@@ -736,7 +752,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                       }}
                       className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
                     >
-                      Voter / DL / Ayushman (CR80)
+                      {isHi ? 'वोटर / DL / आयुष्मान (CR80)' : 'Voter / DL / Ayushman (CR80)'}
                     </button>
                     <button
                       type="button"
@@ -747,7 +763,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                       }}
                       className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
                     >
-                      Passport Photo (35×45 mm)
+                      {isHi ? 'पासपोर्ट फ़ोटो (35×45 mm)' : 'Passport Photo (35×45 mm)'}
                     </button>
                     <button
                       type="button"
@@ -758,7 +774,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                       }}
                       className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
                     >
-                      Visa Photo (2×2&quot; / 51×51 mm)
+                      {isHi ? 'वीज़ा फ़ोटो (2×2" / 51×51 mm)' : 'Visa Photo (2×2" / 51×51 mm)'}
                     </button>
                     <button
                       type="button"
@@ -769,7 +785,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                       }}
                       className="block w-full rounded px-2.5 py-1.5 text-left text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
                     >
-                      Stamp Photo (20×25 mm)
+                      {isHi ? 'स्टाम्प फ़ोटो (20×25 mm)' : 'Stamp Photo (20×25 mm)'}
                     </button>
                   </div>
                 )}
@@ -780,7 +796,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
-                Full
+                {isHi ? 'फुल' : 'Full'}
               </button>
               <button
                 type="button"
@@ -798,10 +814,10 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                     ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
                     : 'border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#F8FAFC]'
                 }`}
-                title="Mirror horizontally"
+                title={isHi ? 'क्षैतिज रूप से पलटें' : 'Mirror horizontally'}
               >
                 <FlipHorizontal2 className="h-3.5 w-3.5" />
-                Flip
+                {isHi ? 'फ़्लिप' : 'Flip'}
               </button>
               <button
                 type="button"
@@ -847,7 +863,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                   type="button"
                   onClick={handlePinCurrentAsStamp}
                   disabled={isProcessing}
-                  title="Save cleaned photo or signature to paste onto forms"
+                  title={isHi ? 'साफ़ की गई फ़ोटो या हस्ताक्षर को फ़ॉर्म पर चिपकाने के लिए सेव करें' : 'Save cleaned photo or signature to paste onto forms'}
                   className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
                 >
                   <Pin className="h-3.5 w-3.5 text-[#1D4ED8]" />
@@ -874,7 +890,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" />
-                Save PNG
+                {isHi ? 'PNG सेव करें' : 'Save PNG'}
               </button>
               {preset === 'signature' && (
                 <button
@@ -893,7 +909,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                   onClick={() => setKbMenuOpen((o) => !o)}
                   disabled={isProcessing}
                   className="inline-flex items-center gap-1 rounded-md border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2.5 py-1.5 text-xs font-medium text-[#1D4ED8] hover:bg-[#DBEAFE] disabled:opacity-60 whitespace-nowrap"
-                  title="Compress JPEG under target KB for govt/exam forms"
+                  title={isHi ? 'सरकारी/परीक्षा फ़ॉर्म के लिए तय KB से कम में JPEG कंप्रेस करें' : 'Compress JPEG under target KB for govt/exam forms'}
                 >
                   <Download className="h-3.5 w-3.5" />
                   {copy.saveKb}
@@ -901,7 +917,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 {kbMenuOpen && (
                   <div className="absolute top-full right-0 z-30 mt-1.5 w-52 rounded-lg border border-[#E2E8F0] bg-white p-2.5 shadow-lg">
                     <p className="text-[11px] font-semibold text-[#0F172A]">
-                      Compress for Online Form (JPEG)
+                      {isHi ? 'ऑनलाइन फ़ॉर्म के लिए कंप्रेस करें (JPEG)' : 'Compress for Online Form (JPEG)'}
                     </p>
                     <div className="mt-2 grid grid-cols-2 gap-1.5">
                       {[15, 20, 50, 100, 200].map((kb) => (
@@ -929,7 +945,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                         onClick={() => handleDownloadTargetKb(customKb)}
                         className="rounded bg-[#1D4ED8] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E40AF] whitespace-nowrap"
                       >
-                        Save
+                        {isHi ? 'सेव' : 'Save'}
                       </button>
                     </div>
                   </div>
@@ -945,7 +961,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
         {stage === 'crop' ? (
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2">
-              <span className="whitespace-nowrap">Fine Straighten</span>
+              <span className="whitespace-nowrap">{isHi ? 'फ़ाइन सीधा करें' : 'Fine Straighten'}</span>
               <input
                 type="range"
                 min={-12}
@@ -965,7 +981,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 onClick={() => setStraightenDeg(0)}
                 className="text-xs font-medium text-[#1D4ED8] hover:underline whitespace-nowrap"
               >
-                Reset tilt
+                {isHi ? 'झुकाव रीसेट' : 'Reset tilt'}
               </button>
             )}
             <label className="inline-flex cursor-pointer items-center gap-1.5 border-l border-[#E2E8F0] pl-3 select-none">
@@ -975,14 +991,18 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 onChange={(e) => setEdgeSnap(e.target.checked)}
                 className="h-3.5 w-3.5 accent-[#1D4ED8]"
               />
-              <span className="whitespace-nowrap font-medium text-[#334155]">Edge Snap</span>
+              <span className="whitespace-nowrap font-medium text-[#334155]">
+                {isHi ? 'किनारा स्नैप' : 'Edge Snap'}
+              </span>
             </label>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             {wipeEnabled ? (
               <label className="flex items-center gap-2 text-xs text-[#0F172A]">
-                <span className="font-medium whitespace-nowrap">Before / After Wipe:</span>
+                <span className="font-medium whitespace-nowrap">
+                  {isHi ? 'पहले / बाद वाइप तुलना:' : 'Before / After Wipe:'}
+                </span>
                 <input
                   type="range"
                   min={5}
@@ -995,23 +1015,27 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               </label>
             ) : (
               <span className="text-xs text-[#64748B]">
-                Enable &ldquo;{copy.compareWipe}&rdquo; to slide raw vs. cleaned output.
+                {isHi
+                  ? `रॉ बनाम साफ़ आउटपुट स्लाइड करने के लिए "${copy.compareWipe}" चालू करें।`
+                  : `Enable "${copy.compareWipe}" to slide raw vs. cleaned output.`}
               </span>
             )}
           </div>
         )}
 
         <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-medium text-[#64748B] whitespace-nowrap">Ratio Lock:</span>
+          <span className="text-[11px] font-medium text-[#64748B] whitespace-nowrap">
+            {isHi ? 'अनुपात लॉक:' : 'Ratio Lock:'}
+          </span>
           <div className="flex items-center rounded-md border border-[#E2E8F0] bg-white p-0.5">
             {(
               [
-                ['auto', 'Auto'],
+                ['auto', isHi ? 'ऑटो' : 'Auto'],
                 ['id-cr80', 'ID 85.6×54'],
-                ['passport-35x45', 'Passport 35×45'],
-                ['visa-2x2', 'Visa 2×2"'],
-                ['stamp-20x25', 'Stamp 20×25'],
-                ['a4', 'A4 Sheet'],
+                ['passport-35x45', isHi ? 'पासपोर्ट 35×45' : 'Passport 35×45'],
+                ['visa-2x2', isHi ? 'वीज़ा 2×2"' : 'Visa 2×2"'],
+                ['stamp-20x25', isHi ? 'स्टाम्प 20×25' : 'Stamp 20×25'],
+                ['a4', isHi ? 'A4 शीट' : 'A4 Sheet'],
               ] as const
             ).map(([mode, label]) => (
               <button
@@ -1053,7 +1077,9 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
         className="relative flex flex-1 items-center justify-center overflow-hidden p-4 select-none"
       >
         {isLoading ? (
-          <div className="text-xs font-medium text-[#64748B]">Loading photo...</div>
+          <div className="text-xs font-medium text-[#64748B]">
+            {isHi ? 'फ़ोटो लोड हो रही है...' : 'Loading photo...'}
+          </div>
         ) : stage === 'crop' ? (
           <div className="relative inline-block max-h-full max-w-full">
             <canvas
@@ -1143,8 +1169,8 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               <div className="pointer-events-none absolute top-3 right-3 overflow-hidden rounded-lg border-2 border-[#1D4ED8] bg-[#0F172A] shadow-lg">
                 <canvas ref={loupeCanvasRef} width={116} height={116} className="block" />
                 <div className="bg-[#0F172A] px-2 py-0.5 text-center font-mono text-[10px] text-white">
-                  Corner {CORNER_LABELS[draggingIndex]}
-                  {edgeSnap ? ' • Snap' : ''}
+                  {isHi ? 'कोना' : 'Corner'} {CORNER_LABELS[draggingIndex]}
+                  {edgeSnap ? (isHi ? ' • स्नैप' : ' • Snap') : ''}
                 </div>
               </div>
             )}
@@ -1181,7 +1207,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                       width: `${ov.widthNorm * 100}%`,
                       transform: 'translate(-50%, -50%)',
                     }}
-                    title="Drag to position on form"
+                    title={isHi ? 'फ़ॉर्म पर रखने के लिए खींचें' : 'Drag to position on form'}
                     className={`absolute cursor-move select-none ${
                       isSelected
                         ? 'ring-2 ring-[#1D4ED8] ring-offset-1'
@@ -1223,10 +1249,10 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                   className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-[#1D4ED8] shadow-sm"
                 >
                   <span className="absolute top-2 -translate-x-full rounded-l bg-[#0F172A]/85 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                    Raw
+                    {isHi ? 'मूल (Raw)' : 'Raw'}
                   </span>
                   <span className="absolute top-2 left-0 rounded-r bg-[#1D4ED8]/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                    Cleaned
+                    {isHi ? 'साफ़' : 'Cleaned'}
                   </span>
                 </div>
                 <input
@@ -1253,8 +1279,17 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
             </span>
             {savedStamps.length === 0 ? (
               <span className="text-[11px] text-[#475569]">
-                Clean a photo or signature first, click <strong>{copy.pinStamp}</strong>, then paste
-                it onto any form here.
+                {isHi ? (
+                  <>
+                    पहले फ़ोटो या हस्ताक्षर साफ़ करें, <strong>{copy.pinStamp}</strong> दबाएं, फिर
+                    यहाँ किसी भी फ़ॉर्म पर चिपकाएं।
+                  </>
+                ) : (
+                  <>
+                    Clean a photo or signature first, click <strong>{copy.pinStamp}</strong>, then
+                    paste it onto any form here.
+                  </>
+                )}
               </span>
             ) : (
               savedStamps.map((stamp) => (
@@ -1279,7 +1314,9 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 return (
                   <>
                     <label className="flex items-center gap-2 text-[#334155]">
-                      <span className="whitespace-nowrap">Stamp Size</span>
+                      <span className="whitespace-nowrap">
+                        {isHi ? 'स्टाम्प साइज़' : 'Stamp Size'}
+                      </span>
                       <input
                         type="range"
                         min={6}
@@ -1308,7 +1345,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-[#DC2626] hover:underline"
                     >
                       <Trash2 className="h-3 w-3" />
-                      Remove
+                      {isHi ? 'हटाएं' : 'Remove'}
                     </button>
                   </>
                 );
@@ -1324,9 +1361,9 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
           <div className="flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white p-0.5">
             {(
               [
-                ['keep', 'Keep BG'],
-                ['white', 'White BG'],
-                ['blue', 'Sky Blue BG'],
+                ['keep', isHi ? 'मूल BG' : 'Keep BG'],
+                ['white', isHi ? 'सफ़ेद BG' : 'White BG'],
+                ['blue', isHi ? 'नीला BG' : 'Sky Blue BG'],
               ] as Array<[PassportBgMode, string]>
             ).map(([bgKey, bgLabel]) => (
               <button
@@ -1361,13 +1398,15 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               onChange={(e) => setPassportOpts((p) => ({ ...p, addBorder: e.target.checked }))}
               className="h-3.5 w-3.5 accent-[#1D4ED8]"
             />
-            <span className="font-medium whitespace-nowrap">Cut Border</span>
+            <span className="font-medium whitespace-nowrap">
+              {isHi ? 'कट बॉर्डर' : 'Cut Border'}
+            </span>
           </label>
 
           <div className="flex items-center gap-1.5">
             <input
               type="text"
-              placeholder="Name on Photo (SSC/Exam)"
+              placeholder={isHi ? 'फ़ोटो पर नाम (SSC/परीक्षा)' : 'Name on Photo (SSC/Exam)'}
               value={passportOpts.nameText}
               onChange={(e) => setPassportOpts((p) => ({ ...p, nameText: e.target.value }))}
               className="w-36 rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none"
@@ -1390,7 +1429,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               }}
               className="rounded border border-[#CBD5E1] bg-white px-2 py-1 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF] whitespace-nowrap"
             >
-              Today DOP
+              {isHi ? 'आज का DOP' : 'Today DOP'}
             </button>
           </div>
         </div>
@@ -1402,11 +1441,11 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
             {(
               [
-                ['auto', 'Auto Clean'],
-                ['bw', 'Crisp B&W'],
-                ['color', 'ID Color'],
+                ['auto', isHi ? 'ऑटो क्लीन' : 'Auto Clean'],
+                ['bw', isHi ? 'साफ़ B&W' : 'Crisp B&W'],
+                ['color', isHi ? 'ID रंग' : 'ID Color'],
                 ['signature', copy.signaturePreset],
-                ['original', 'Original'],
+                ['original', isHi ? 'मूल फ़ोटो' : 'Original'],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -1429,7 +1468,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
 
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <label className="flex items-center gap-1.5 text-[#475569]">
-              <span className="whitespace-nowrap">Bright</span>
+              <span className="whitespace-nowrap">{isHi ? 'ब्राइटनेस' : 'Bright'}</span>
               <input
                 type="range"
                 min={-35}
@@ -1446,7 +1485,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
             </label>
 
             <label className="flex items-center gap-1.5 text-[#475569]">
-              <span className="whitespace-nowrap">Contrast</span>
+              <span className="whitespace-nowrap">{isHi ? 'कंट्रास्ट' : 'Contrast'}</span>
               <input
                 type="range"
                 min={-30}
@@ -1463,7 +1502,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
             </label>
 
             <label className="flex items-center gap-1.5 text-[#475569]">
-              <span className="whitespace-nowrap">Whiten</span>
+              <span className="whitespace-nowrap">{isHi ? 'सफ़ेद करें' : 'Whiten'}</span>
               <input
                 type="range"
                 min={0}
@@ -1480,7 +1519,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
             </label>
 
             <label className="flex items-center gap-1.5 text-[#475569]">
-              <span className="whitespace-nowrap">Sharpen</span>
+              <span className="whitespace-nowrap">{isHi ? 'शार्प' : 'Sharpen'}</span>
               <input
                 type="range"
                 min={0}
@@ -1505,7 +1544,9 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                 }
                 className="h-3.5 w-3.5 accent-[#1D4ED8]"
               />
-              <span className="whitespace-nowrap font-medium">Denoise JPEG</span>
+              <span className="whitespace-nowrap font-medium">
+                {isHi ? 'JPEG नॉइज़ हटाएं' : 'Denoise JPEG'}
+              </span>
             </label>
           </div>
         </div>
@@ -1538,7 +1579,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:opacity-60 whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
-              {isProcessing ? 'Processing...' : copy.addToSheet}
+              {isProcessing ? (isHi ? 'तैयार हो रहा है...' : 'Processing...') : copy.addToSheet}
             </button>
           </div>
         </div>

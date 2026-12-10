@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, CheckCircle2, Copy, RefreshCw, Smartphone, Wifi, X } from 'lucide-react';
+import type { AppLanguage } from '../types';
 
 interface NetworkIp {
   name: string;
@@ -13,6 +14,7 @@ interface QRBridgeModalProps {
   sessionId: string;
   connected: boolean;
   receivedCount: number;
+  language?: AppLanguage;
   onResetSession: () => void;
   onClose: () => void;
 }
@@ -22,6 +24,7 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
   sessionId,
   connected,
   receivedCount,
+  language = 'en',
   onResetSession,
   onClose,
 }) => {
@@ -31,6 +34,7 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [refreshingIps, setRefreshingIps] = useState(false);
+  const isHi = language === 'hi';
 
   const isHttpsPublic =
     typeof window !== 'undefined' &&
@@ -38,34 +42,37 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
     window.location.hostname !== 'localhost' &&
     window.location.hostname !== '127.0.0.1';
 
-  const fetchNetworkInfo = useCallback((preferLocalIp = false) => {
-    setRefreshingIps(true);
-    fetch('/api/network-info')
-      .then((r) => r.json())
-      .then((data: { port?: number; ips?: NetworkIp[] }) => {
-        if (data.port) setPort(data.port);
-        const list = Array.isArray(data.ips) ? data.ips : [];
-        setIps(list);
+  const fetchNetworkInfo = useCallback(
+    (preferLocalIp = false) => {
+      setRefreshingIps(true);
+      fetch('/api/network-info')
+        .then((r) => r.json())
+        .then((data: { port?: number; ips?: NetworkIp[] }) => {
+          if (data.port) setPort(data.port);
+          const list = Array.isArray(data.ips) ? data.ips : [];
+          setIps(list);
 
-        if (isHttpsPublic && !preferLocalIp) {
-          setCustomHost(window.location.hostname);
-        } else if (list.length > 0) {
-          const usbIp = list.find((item) => item.kind === 'usb');
-          setCustomHost((prev) => {
-            if (preferLocalIp || !prev || prev === 'localhost' || prev === '127.0.0.1') {
-              return (usbIp || list[0]).address;
-            }
-            return prev;
-          });
-        } else {
+          if (isHttpsPublic && !preferLocalIp) {
+            setCustomHost(window.location.hostname);
+          } else if (list.length > 0) {
+            const usbIp = list.find((item) => item.kind === 'usb');
+            setCustomHost((prev) => {
+              if (preferLocalIp || !prev || prev === 'localhost' || prev === '127.0.0.1') {
+                return (usbIp || list[0]).address;
+              }
+              return prev;
+            });
+          } else {
+            setCustomHost((prev) => prev || window.location.hostname);
+          }
+        })
+        .catch(() => {
           setCustomHost((prev) => prev || window.location.hostname);
-        }
-      })
-      .catch(() => {
-        setCustomHost((prev) => prev || window.location.hostname);
-      })
-      .finally(() => setRefreshingIps(false));
-  }, [isHttpsPublic]);
+        })
+        .finally(() => setRefreshingIps(false));
+    },
+    [isHttpsPublic]
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -112,11 +119,14 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
         <div className="flex items-start justify-between gap-4">
           <div>
             <h3 className="text-base font-semibold text-[#0F172A]">
-              Phone QR Drop — USB Tethering &amp; Local Wi-Fi
+              {isHi
+                ? 'फ़ोन QR ड्रॉप — USB टेथरिंग और लोकल Wi-Fi'
+                : 'Phone QR Drop — USB Tethering & Local Wi-Fi'}
             </h3>
             <p className="mt-1 text-xs text-[#475569]">
-              Receive customer WhatsApp photos or PDF documents directly from your connected phone
-              without internet.
+              {isHi
+                ? 'बिना इंटरनेट के सीधे अपने जुड़े हुए फ़ोन से WhatsApp फ़ोटो या PDF प्राप्त करें।'
+                : 'Receive customer WhatsApp photos or PDF documents directly from your connected phone without internet.'}
             </p>
           </div>
           <button
@@ -139,17 +149,19 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
               />
             ) : (
               <div className="flex h-[176px] w-[176px] items-center justify-center text-xs text-[#64748B]">
-                Generating QR...
+                {isHi ? 'QR बन रहा है...' : 'Generating QR...'}
               </div>
             )}
             <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium">
               {connected ? (
                 <span className="inline-flex items-center gap-1 text-[#16A34A]">
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  Listening · {receivedCount} received
+                  {isHi ? `कनेक्टेड · ${receivedCount} प्राप्त` : `Listening · ${receivedCount} received`}
                 </span>
               ) : (
-                <span className="text-[#D97706]">Connecting listener...</span>
+                <span className="text-[#D97706]">
+                  {isHi ? 'कनेक्शन जुड़ रहा है...' : 'Connecting listener...'}
+                </span>
               )}
             </div>
             <button
@@ -157,7 +169,7 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
               onClick={onResetSession}
               className="mt-1.5 text-[11px] font-medium text-[#64748B] hover:text-[#1D4ED8] hover:underline"
             >
-              Session {sessionId} · New code
+              {isHi ? `सेशन ${sessionId} · नया कोड` : `Session ${sessionId} · New code`}
             </button>
           </div>
 
@@ -166,7 +178,11 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-xs font-medium text-[#334155]">
                   {isHttpsPublic
-                    ? 'Active Browser URL / Local Adapters'
+                    ? isHi
+                      ? 'सक्रिय ब्राउज़र URL / लोकल नेटवर्क'
+                      : 'Active Browser URL / Local Adapters'
+                    : isHi
+                    ? 'डिटेक्टेड USB टेथरिंग / लोकल IP'
                     : 'Detected USB Tethering / Local IP'}
                 </label>
                 <button
@@ -175,7 +191,7 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1D4ED8] hover:underline whitespace-nowrap"
                 >
                   <RefreshCw className={`h-3 w-3 ${refreshingIps ? 'animate-spin' : ''}`} />
-                  Rescan USB IP
+                  {isHi ? 'USB IP रीस्कैन' : 'Rescan USB IP'}
                 </button>
               </div>
 
@@ -191,7 +207,7 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
                     }`}
                   >
                     <Wifi className="h-3 w-3" />
-                    Current HTTPS URL
+                    {isHi ? 'वर्तमान HTTPS URL' : 'Current HTTPS URL'}
                   </button>
                 )}
                 {ips.map((ip) => (
@@ -229,25 +245,35 @@ export const QRBridgeModal: React.FC<QRBridgeModalProps> = ({
                   onClick={handleCopyUrl}
                   className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F1F5F9] whitespace-nowrap"
                 >
-                  {copiedUrl ? <Check className="h-3.5 w-3.5 text-[#16A34A]" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedUrl ? 'Copied' : 'Copy'}
+                  {copiedUrl ? (
+                    <Check className="h-3.5 w-3.5 text-[#16A34A]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedUrl ? (isHi ? 'कॉपी हुआ' : 'Copied') : isHi ? 'कॉपी' : 'Copy'}
                 </button>
               </div>
-              <p className="mt-1.5 break-all font-mono text-[11px] text-[#64748B]">
-                {mobileUrl}
-              </p>
+              <p className="mt-1.5 break-all font-mono text-[11px] text-[#64748B]">{mobileUrl}</p>
             </div>
 
             <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs leading-relaxed text-[#475569]">
-              <p className="font-semibold text-[#0F172A]">USB Tethering Transfer (2GB PC):</p>
-              <p className="mt-1">
-                1. Connect phone by USB cable &rarr; enable <strong>USB Tethering</strong> (mobile
-                data can stay OFF), then click <strong>Rescan USB IP</strong>.
+              <p className="font-semibold text-[#0F172A]">
+                {isHi ? 'USB टेथरिंग ट्रांसफर (2GB PC):' : 'USB Tethering Transfer (2GB PC):'}
               </p>
-              <p>2. Scan this QR on your phone once; keep that page open or bookmarked.</p>
+              <p className="mt-1">
+                {isHi
+                  ? '1. फ़ोन को USB केबल से जोड़ें → USB Tethering चालू करें (मोबाइल डेटा बंद रखें), फिर USB IP रीस्कैन दबाएं।'
+                  : '1. Connect phone by USB cable → enable USB Tethering (mobile data can stay OFF), then click Rescan USB IP.'}
+              </p>
               <p>
-                3. Pick downloaded WhatsApp photos/PDFs (or tap <strong>Auto-Watch Folder</strong>{' '}
-                on supported phones) — they appear on the PC immediately.
+                {isHi
+                  ? '2. अपने फ़ोन से यह QR एक बार स्कैन करें और पेज खुला रखें।'
+                  : '2. Scan this QR on your phone once; keep that page open or bookmarked.'}
+              </p>
+              <p>
+                {isHi
+                  ? '3. WhatsApp फ़ोटो या PDF चुनें — वे तुरंत आपके PC पर आ जाएंगे।'
+                  : '3. Pick downloaded WhatsApp photos/PDFs — they appear on the PC immediately.'}
               </p>
             </div>
           </div>

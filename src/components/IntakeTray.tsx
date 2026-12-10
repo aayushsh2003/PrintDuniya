@@ -36,10 +36,10 @@ interface IntakeTrayProps {
   onClearAll: () => void;
 }
 
-function formatRelativeTime(ts: number): string {
+function formatRelativeTime(ts: number, isHi: boolean): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return 'Just now';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 60) return isHi ? 'अभी' : 'Just now';
+  if (diffSec < 3600) return isHi ? `${Math.floor(diffSec / 60)}मि पहले` : `${Math.floor(diffSec / 60)}m ago`;
   const d = new Date(ts);
   const now = new Date();
   if (d.toDateString() === now.toDateString()) {
@@ -54,12 +54,20 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-const SOURCE_LABELS: Record<IntakeItem['source'], string> = {
+const SOURCE_LABELS_EN: Record<IntakeItem['source'], string> = {
   folder: 'Folder',
   qr: 'Phone QR',
   paste: 'Pasted',
   drop: 'File',
   sample: 'Sample',
+};
+
+const SOURCE_LABELS_HI: Record<IntakeItem['source'], string> = {
+  folder: 'फ़ोल्डर',
+  qr: 'फ़ोन QR',
+  paste: 'पेस्ट',
+  drop: 'फ़ाइल',
+  sample: 'सैंपल',
 };
 
 export const IntakeTray: React.FC<IntakeTrayProps> = ({
@@ -84,6 +92,7 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
   onClearAll,
 }) => {
   const copy = UI_COPY[language];
+  const isHi = language === 'hi';
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
   const [query, setQuery] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -113,7 +122,7 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               onClick={onClearAll}
               className="text-xs font-medium text-[#64748B] hover:text-[#DC2626] transition-colors whitespace-nowrap shrink-0"
             >
-              Clear tray
+              {isHi ? 'ट्रे खाली करें' : 'Clear tray'}
             </button>
           )}
         </div>
@@ -127,9 +136,11 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
           >
             <FolderOpen className="h-4 w-4 shrink-0" />
             {isScanning
-              ? 'Scanning newest...'
+              ? isHi
+                ? 'स्कैन हो रहा है...'
+                : 'Scanning newest...'
               : folderName
-              ? `Folder: ${folderName}`
+              ? `${isHi ? 'फ़ोल्डर' : 'Folder'}: ${folderName}`
               : copy.pickFolder}
           </button>
 
@@ -191,7 +202,9 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               title="Automatically check the picked folder every 3 seconds for newly downloaded photos or PDFs"
             >
               <span>{copy.autoWatch}</span>
-              <span className="font-semibold">{isWatchingFolder ? 'ON' : 'OFF'}</span>
+              <span className="font-semibold">
+                {isWatchingFolder ? (isHi ? 'चालू' : 'ON') : isHi ? 'बंद' : 'OFF'}
+              </span>
             </button>
           )}
 
@@ -205,7 +218,9 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
               >
                 <Layers className="h-3.5 w-3.5 shrink-0" />
                 {isBatchProcessing && !batchProgress
-                  ? 'Auto-Stacking Top 2...'
+                  ? isHi
+                    ? 'टॉप 2 ID बन रहे हैं...'
+                    : 'Auto-Stacking Top 2...'
                   : copy.autoStackTop2}
               </button>
               <button
@@ -215,7 +230,9 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-60 transition-colors whitespace-nowrap"
               >
                 {batchProgress
-                  ? `Processing ${batchProgress.current} / ${batchProgress.total}...`
+                  ? isHi
+                    ? `प्रोसेसिंग ${batchProgress.current} / ${batchProgress.total}...`
+                    : `Processing ${batchProgress.current} / ${batchProgress.total}...`
                   : `${copy.batchAll} (${Math.min(filteredItems.length, 20)})`}
               </button>
             </div>
@@ -240,9 +257,9 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
         <div className="mt-3 flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
           {(
             [
-              ['15m', 'Last 15m'],
-              ['today', 'Today'],
-              ['all', 'All'],
+              ['15m', isHi ? 'पिछले 15मि' : 'Last 15m'],
+              ['today', isHi ? 'आज' : 'Today'],
+              ['all', isHi ? 'सभी' : 'All'],
             ] as const
           ).map(([val, label]) => (
             <button
@@ -266,7 +283,7 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter by filename..."
+            placeholder={isHi ? 'फ़ाइल नाम से खोजें...' : 'Filter by filename...'}
             className="w-full rounded-md border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pr-2.5 pl-8 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
           />
         </div>
@@ -274,8 +291,10 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
 
       {/* Newest-First Thumbnail List */}
       <div className="flex items-center justify-between border-b border-[#F1F5F9] px-3.5 py-2 text-xs text-[#64748B]">
-        <span>Sorted newest first</span>
-        <span className="font-mono tabular-nums">{filteredItems.length} photos</span>
+        <span>{isHi ? 'नई फ़ोटो सबसे ऊपर' : 'Sorted newest first'}</span>
+        <span className="font-mono tabular-nums">
+          {filteredItems.length} {isHi ? 'फ़ोटो' : 'photos'}
+        </span>
       </div>
 
       <div className="flex-1 overflow-y-auto divide-y divide-[#F1F5F9]">
@@ -283,11 +302,21 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
           <div className="flex flex-col items-center justify-center px-5 py-10 text-center">
             <FolderOpen className="h-8 w-8 text-[#CBD5E1]" />
             <p className="mt-3 text-xs font-medium text-[#334155]">
-              {items.length === 0 ? 'No customer photos loaded yet' : 'No photos match this filter'}
+              {items.length === 0
+                ? isHi
+                  ? 'अभी कोई ग्राहक फ़ोटो लोड नहीं हुई'
+                  : 'No customer photos loaded yet'
+                : isHi
+                ? 'इस फ़िल्टर में कोई फ़ोटो नहीं मिली'
+                : 'No photos match this filter'}
             </p>
             <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
               {items.length === 0
-                ? 'Pick your WhatsApp Images folder, paste with Ctrl+V, drop files, or scan QR Drop from a phone.'
+                ? isHi
+                  ? 'WhatsApp फ़ोल्डर चुनें, Ctrl+V से पेस्ट करें, फ़ाइल डालें या फ़ोन QR से भेजें।'
+                  : 'Pick your WhatsApp Images folder, paste with Ctrl+V, drop files, or scan QR Drop from a phone.'
+                : isHi
+                ? 'फ़िल्टर को "सभी" पर बदलें या खोज बॉक्स खाली करें।'
                 : 'Switch time filter to All or clear the search text.'}
             </p>
             {items.length === 0 && (
@@ -296,7 +325,7 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
                 onClick={onLoadSample}
                 className="mt-4 rounded-md border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap"
               >
-                Load Sample ID Pair
+                {isHi ? 'सैंपल ID पेयर लोड करें' : 'Load Sample ID Pair'}
               </button>
             )}
           </div>
@@ -343,8 +372,8 @@ export const IntakeTray: React.FC<IntakeTrayProps> = ({
                     {item.name}
                   </p>
                   <p className="mt-0.5 truncate text-[11px] text-[#64748B] tabular-nums">
-                    {formatRelativeTime(item.timestamp)} · {formatSize(item.size)} ·{' '}
-                    {SOURCE_LABELS[item.source]}
+                    {formatRelativeTime(item.timestamp, isHi)} · {formatSize(item.size)} ·{' '}
+                    {(isHi ? SOURCE_LABELS_HI : SOURCE_LABELS_EN)[item.source]}
                   </p>
                 </div>
 
