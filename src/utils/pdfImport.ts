@@ -1,7 +1,17 @@
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+let pdfjsPromise: Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> | null = null;
+
+async function getPdfJs() {
+  if (!pdfjsPromise) {
+    pdfjsPromise = import('pdfjs-dist/legacy/build/pdf.mjs').then((lib) => {
+      lib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+      return lib;
+    });
+  }
+  return pdfjsPromise;
+}
 
 export interface ExtractedPdfPage {
   name: string;
@@ -43,12 +53,13 @@ export async function inspectPdfPageCount(
   pdfBlob: Blob,
   password?: string
 ): Promise<number> {
+  const pdfjsLib = await getPdfJs();
   const bytes = new Uint8Array(await pdfBlob.arrayBuffer());
   const loadingTask = pdfjsLib.getDocument({
     data: bytes,
     password: password || undefined,
   });
-  let pdf: pdfjsLib.PDFDocumentProxy;
+  let pdf: PDFDocumentProxy;
   try {
     pdf = await loadingTask.promise;
     return pdf.numPages;
@@ -76,13 +87,14 @@ export async function extractPdfPagesAsImages(
   password?: string,
   selectedPages?: number[]
 ): Promise<ExtractedPdfPage[]> {
+  const pdfjsLib = await getPdfJs();
   const bytes = new Uint8Array(await pdfBlob.arrayBuffer());
   const loadingTask = pdfjsLib.getDocument({
     data: bytes,
     password: password || undefined,
   });
 
-  let pdf: pdfjsLib.PDFDocumentProxy;
+  let pdf: PDFDocumentProxy;
   try {
     pdf = await loadingTask.promise;
   } catch (err) {
