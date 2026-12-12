@@ -149,20 +149,42 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [displaySize, setDisplaySize] = useState({ width: 0, height: 0 });
+  const [cleanDisplaySize, setCleanDisplaySize] = useState({ width: 0, height: 0 });
   const [workingVersion, setWorkingVersion] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const prevItemIdRef = useRef<string | null>(null);
 
-  const measureCropDisplaySize = useCallback(() => {
-    const el = cropCanvasRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const w = Math.round(rect.width) || el.clientWidth;
-    const h = Math.round(rect.height) || el.clientHeight;
-    if (w > 0 && h > 0) {
-      setDisplaySize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+  const fitToViewport = useCallback((natW: number, natH: number) => {
+    const container = containerRef.current;
+    if (!container || natW <= 0 || natH <= 0) {
+      return { width: natW, height: natH };
     }
+    const pad = 40;
+    const availW = Math.max(160, container.clientWidth - pad);
+    const availH = Math.max(160, container.clientHeight - pad);
+    const scale = Math.min(2, availW / natW, availH / natH);
+    return {
+      width: Math.max(1, Math.floor(natW * scale)),
+      height: Math.max(1, Math.floor(natH * scale)),
+    };
   }, []);
+
+  const syncViewportSizes = useCallback(() => {
+    const work = workingCanvasRef.current;
+    if (work && work.width > 0 && work.height > 0 && stage === 'crop') {
+      const fitted = fitToViewport(work.width, work.height);
+      setDisplaySize((prev) =>
+        prev.width === fitted.width && prev.height === fitted.height ? prev : fitted
+      );
+    }
+    const cleanEl = cleanCanvasRef.current;
+    if (cleanEl && cleanEl.width > 0 && cleanEl.height > 0 && stage === 'clean') {
+      const fitted = fitToViewport(cleanEl.width, cleanEl.height);
+      setCleanDisplaySize((prev) =>
+        prev.width === fitted.width && prev.height === fitted.height ? prev : fitted
+      );
+    }
+  }, [fitToViewport, stage]);
 
   const drawCropCanvas = useCallback(() => {
     const src = workingCanvasRef.current;
@@ -176,9 +198,11 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     if (!ctx) return;
     ctx.clearRect(0, 0, dst.width, dst.height);
     ctx.drawImage(src, 0, 0);
-    measureCropDisplaySize();
-    requestAnimationFrame(measureCropDisplaySize);
-  }, [measureCropDisplaySize]);
+    const fitted = fitToViewport(src.width, src.height);
+    setDisplaySize((prev) =>
+      prev.width === fitted.width && prev.height === fitted.height ? prev : fitted
+    );
+  }, [fitToViewport]);
 
   useEffect(() => {
     let cancelled = false;
@@ -227,6 +251,10 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     setStage('crop');
     setWipeEnabled(false);
     setDisplaySize({ width: 0, height: 0 });
+    setCleanDisplaySize({ width: 0, height: 0 });
+    setDraggingIndex(null);
+    setDraggingEdge(null);
+    setDraggingOverlay(null);
 
     loadWorkingCanvas(
       activeItem.file,
@@ -272,22 +300,22 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
   }, [isLoading, loadError, stage, activeItem, workingVersion, drawCropCanvas]);
 
   useEffect(() => {
-    if (isLoading || loadError || stage !== 'crop' || !activeItem) return;
-    const el = cropCanvasRef.current;
-    if (!el) return;
+    if (!activeItem) return;
+    const container = containerRef.current;
+    if (!container) return;
 
-    measureCropDisplaySize();
+    syncViewportSizes();
     const ro =
       typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(() => measureCropDisplaySize())
+        ? new ResizeObserver(() => syncViewportSizes())
         : null;
-    ro?.observe(el);
-    window.addEventListener('resize', measureCropDisplaySize);
+    ro?.observe(container);
+    window.addEventListener('resize', syncViewportSizes);
     return () => {
       ro?.disconnect();
-      window.removeEventListener('resize', measureCropDisplaySize);
+      window.removeEventListener('resize', syncViewportSizes);
     };
-  }, [isLoading, loadError, stage, activeItem, workingVersion, measureCropDisplaySize]);
+  }, [activeItem, isLoading, loadError, stage, workingVersion, syncViewportSizes]);
 
   const renderCleanPreview = useCallback(() => {
     const warped = warpedPreviewCanvasRef.current;
@@ -302,6 +330,11 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     outCanvas.height = enhanced.height;
     const ctx = outCanvas.getContext('2d');
     ctx?.drawImage(enhanced, 0, 0);
+
+    const fitted = fitToViewport(outCanvas.width, outCanvas.height);
+    setCleanDisplaySize((prev) =>
+      prev.width === fitted.width && prev.height === fitted.height ? prev : fitted
+    );
 
     if (wipeEnabled && rawWipeCanvasRef.current) {
       const rw = rawWipeCanvasRef.current;
@@ -322,9 +355,9 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
       cleaned.width = 0;
       cleaned.height = 0;
     }
-  }, [preset, adjustments, autoCenterPortrait, passportOpts, wipeEnabled]);
+  }, [preset, adjustments, autoCenterPortrait, passportOpts, wipeEnabled, fitToViewport]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (stage === 'clean') {
       renderCleanPreview();
     }
@@ -366,13 +399,13 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     ctx.stroke();
   }, [draggingIndex, corners]);
 
-  const handlePointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
+  const updateDragPosition = useCallback(
+    (clientX: number, clientY: number) => {
       if (draggingOverlay && cleanCanvasRef.current) {
         const rect = cleanCanvasRef.current.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
-          const dxNorm = (e.clientX - draggingOverlay.startClientX) / rect.width;
-          const dyNorm = (e.clientY - draggingOverlay.startClientY) / rect.height;
+          const dxNorm = (clientX - draggingOverlay.startClientX) / rect.width;
+          const dyNorm = (clientY - draggingOverlay.startClientY) / rect.height;
           const nx = Math.max(0.04, Math.min(0.96, draggingOverlay.origXNorm + dxNorm));
           const ny = Math.max(0.04, Math.min(0.96, draggingOverlay.origYNorm + dyNorm));
           setPlacedOverlays((prev) =>
@@ -386,8 +419,8 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
       const rect = cropCanvasRef.current.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
-      const nx = Math.max(0.005, Math.min(0.995, (e.clientX - rect.left) / rect.width));
-      const ny = Math.max(0.005, Math.min(0.995, (e.clientY - rect.top) / rect.height));
+      const nx = Math.max(0.005, Math.min(0.995, (clientX - rect.left) / rect.width));
+      const ny = Math.max(0.005, Math.min(0.995, (clientY - rect.top) / rect.height));
 
       if (draggingIndex !== null) {
         const nextPt =
@@ -424,6 +457,37 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     },
     [draggingOverlay, draggingIndex, draggingEdge, edgeSnap]
   );
+
+  useEffect(() => {
+    const isDragging =
+      draggingIndex !== null || draggingEdge !== null || draggingOverlay !== null;
+    if (!isDragging) return;
+
+    const stopDrag = () => {
+      setDraggingIndex(null);
+      setDraggingEdge(null);
+      setDraggingOverlay(null);
+    };
+
+    const onWindowPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+        stopDrag();
+        return;
+      }
+      updateDragPosition(e.clientX, e.clientY);
+    };
+
+    window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
+    window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
+    window.addEventListener('blur', stopDrag);
+    return () => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', stopDrag);
+      window.removeEventListener('pointercancel', stopDrag);
+      window.removeEventListener('blur', stopDrag);
+    };
+  }, [draggingIndex, draggingEdge, draggingOverlay, updateDragPosition]);
 
   const handleApplyCropToPreview = useCallback(
     (overrideRatio?: AspectRatioMode) => {
@@ -725,7 +789,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
     .join(' ');
 
   return (
-    <section className="flex min-w-0 flex-1 flex-col bg-[#F8FAFC]">
+    <section className="flex min-h-[380px] min-w-0 flex-1 flex-col bg-[#F8FAFC] lg:min-h-0 lg:overflow-hidden">
       {/* Workspace Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white px-4 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
@@ -1174,7 +1238,6 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
       {/* Canvas Viewport */}
       <div
         ref={containerRef}
-        onPointerMove={handlePointerMove}
         onPointerUp={() => {
           setDraggingIndex(null);
           setDraggingEdge(null);
@@ -1185,7 +1248,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
           setDraggingEdge(null);
           setDraggingOverlay(null);
         }}
-        className="relative flex flex-1 items-center justify-center overflow-hidden p-4 select-none"
+        className="relative flex min-h-[260px] flex-1 items-center justify-center overflow-hidden p-5 select-none touch-none lg:min-h-0"
       >
         {isLoading ? (
           <div className="text-xs font-medium text-[#64748B]">
@@ -1196,10 +1259,15 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
             {loadError}
           </div>
         ) : stage === 'crop' ? (
-          <div className="relative inline-block max-h-full max-w-full">
+          <div className="relative inline-block shrink-0">
             <canvas
               ref={cropCanvasRef}
-              className="block max-h-[calc(100vh-330px)] max-w-full rounded border border-[#CBD5E1] bg-white"
+              style={
+                displaySize.width > 0 && displaySize.height > 0
+                  ? { width: `${displaySize.width}px`, height: `${displaySize.height}px` }
+                  : undefined
+              }
+              className="block max-h-full max-w-full rounded border border-[#CBD5E1] bg-white"
             />
             {displaySize.width > 0 && (
               <svg
@@ -1231,14 +1299,13 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                     type="button"
                     onPointerDown={(e) => {
                       e.preventDefault();
-                      (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
                       const rect = cropCanvasRef.current?.getBoundingClientRect();
                       if (!rect || rect.width <= 0 || rect.height <= 0) return;
                       setDraggingEdge({
                         edgeIdx,
                         startPt: {
-                          x: (e.clientX - rect.left) / rect.width,
-                          y: (e.clientY - rect.top) / rect.height,
+                          x: Math.max(0.005, Math.min(0.995, (e.clientX - rect.left) / rect.width)),
+                          y: Math.max(0.005, Math.min(0.995, (e.clientY - rect.top) / rect.height)),
                         },
                         startCorners: corners.map((c) => ({ ...c })) as Corners,
                       });
@@ -1249,7 +1316,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                     }}
                     title={`Drag ${edgeNames[edgeIdx]} side`}
                     aria-label={`Drag ${edgeNames[edgeIdx]} edge`}
-                    className={`absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 cursor-move rounded-sm border-2 border-white bg-[#0F172A] shadow-sm transition-transform hover:scale-110 ${
+                    className={`absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 cursor-move touch-none rounded-sm border-2 border-white bg-[#0F172A] shadow-sm transition-transform hover:scale-110 ${
                       draggingEdge?.edgeIdx === edgeIdx ? 'scale-125 bg-[#1D4ED8]' : ''
                     }`}
                   />
@@ -1264,7 +1331,6 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                   type="button"
                   onPointerDown={(e) => {
                     e.preventDefault();
-                    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
                     setDraggingIndex(idx);
                   }}
                   style={{
@@ -1272,7 +1338,7 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                     top: `${pt.y * 100}%`,
                   }}
                   aria-label={`Drag ${CORNER_LABELS[idx]} corner`}
-                  className={`absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white bg-[#1D4ED8] text-[10px] font-bold text-white shadow-md active:cursor-grabbing ${
+                  className={`absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded-full border-2 border-white bg-[#1D4ED8] text-[10px] font-bold text-white shadow-md active:cursor-grabbing ${
                     draggingIndex === idx ? 'scale-110 ring-2 ring-[#1D4ED8]/40' : ''
                   }`}
                 >
@@ -1291,11 +1357,16 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
             )}
           </div>
         ) : (
-          <div className="relative inline-block max-h-full max-w-full">
+          <div className="relative inline-block shrink-0">
             <canvas
               ref={cleanCanvasRef}
               onClick={() => setSelectedOverlayId(null)}
-              className="block max-h-[calc(100vh-330px)] max-w-full rounded border border-[#CBD5E1] bg-white shadow-sm"
+              style={
+                cleanDisplaySize.width > 0 && cleanDisplaySize.height > 0
+                  ? { width: `${cleanDisplaySize.width}px`, height: `${cleanDisplaySize.height}px` }
+                  : undefined
+              }
+              className="block max-h-full max-w-full rounded border border-[#CBD5E1] bg-white shadow-sm"
             />
             {!wipeEnabled &&
               placedOverlays.map((ov) => {
@@ -1306,7 +1377,6 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
                     onPointerDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
                       setSelectedOverlayId(ov.id);
                       setDraggingOverlay({
                         id: ov.id,
