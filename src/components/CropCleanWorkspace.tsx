@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -149,33 +149,92 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [displaySize, setDisplaySize] = useState({ width: 0, height: 0 });
+  const [workingVersion, setWorkingVersion] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const prevItemIdRef = useRef<string | null>(null);
+
+  const measureCropDisplaySize = useCallback(() => {
+    const el = cropCanvasRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const w = Math.round(rect.width) || el.clientWidth;
+    const h = Math.round(rect.height) || el.clientHeight;
+    if (w > 0 && h > 0) {
+      setDisplaySize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+    }
+  }, []);
 
   const drawCropCanvas = useCallback(() => {
     const src = workingCanvasRef.current;
     const dst = cropCanvasRef.current;
     if (!src || !dst) return;
-    dst.width = src.width;
-    dst.height = src.height;
+    if (dst.width !== src.width || dst.height !== src.height) {
+      dst.width = src.width;
+      dst.height = src.height;
+    }
     const ctx = dst.getContext('2d');
     if (!ctx) return;
+    ctx.clearRect(0, 0, dst.width, dst.height);
     ctx.drawImage(src, 0, 0);
-    setDisplaySize({ width: dst.clientWidth || src.width, height: dst.clientHeight || src.height });
-  }, []);
+    measureCropDisplaySize();
+    requestAnimationFrame(measureCropDisplaySize);
+  }, [measureCropDisplaySize]);
 
   useEffect(() => {
     let cancelled = false;
     if (!activeItem) {
-      workingCanvasRef.current = null;
+      prevItemIdRef.current = null;
+      if (workingCanvasRef.current) {
+        workingCanvasRef.current.width = 0;
+        workingCanvasRef.current.height = 0;
+        workingCanvasRef.current = null;
+      }
       warpedPreviewCanvasRef.current = null;
       edgeMapRef.current = null;
+      setDisplaySize({ width: 0, height: 0 });
+      setLoadError(null);
+      setIsLoading(false);
       return;
     }
 
+    const isNewItem = prevItemIdRef.current !== activeItem.id;
+    prevItemIdRef.current = activeItem.id;
+
+    let effectiveRotation = rotation;
+    let effectiveStraighten = straightenDeg;
+    let effectiveFlip = flipHorizontal;
+
+    if (isNewItem) {
+      effectiveRotation = 0;
+      effectiveStraighten = 0;
+      effectiveFlip = false;
+      setRotation(0);
+      setStraightenDeg(0);
+      setFlipHorizontal(false);
+      setAspectMode('auto');
+      setPreset('auto');
+      setAdjustments(DEFAULT_ADJUSTMENTS);
+      setPassportOpts(DEFAULT_PASSPORT_OPTS);
+      setAutoCenterPortrait(false);
+      setPassportPanelOpen(false);
+      setOverlayPanelOpen(false);
+      setPlacedOverlays([]);
+      setSelectedOverlayId(null);
+    }
+
     setIsLoading(true);
+    setLoadError(null);
     setStage('crop');
     setWipeEnabled(false);
+    setDisplaySize({ width: 0, height: 0 });
 
-    loadWorkingCanvas(activeItem.file, rotation, 1100, straightenDeg, flipHorizontal)
+    loadWorkingCanvas(
+      activeItem.file,
+      effectiveRotation,
+      1100,
+      effectiveStraighten,
+      effectiveFlip
+    )
       .then(({ canvas, origWidth, origHeight }) => {
         if (cancelled) {
           canvas.width = 0;
@@ -192,43 +251,43 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
         setOrigDims({ width: origWidth, height: origHeight });
         const detected = detectDocumentCorners(canvas, edgeMap);
         setCorners(detected);
-        requestAnimationFrame(() => drawCropCanvas());
+        setWorkingVersion((v) => v + 1);
+        setIsLoading(false);
       })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
+      .catch(() => {
+        if (!cancelled) {
+          setLoadError(isHi ? 'फ़ोटो लोड नहीं हो सकी' : 'Could not decode this photo');
+          setIsLoading(false);
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [activeItem, rotation, straightenDeg, flipHorizontal, drawCropCanvas]);
+  }, [activeItem, rotation, straightenDeg, flipHorizontal, isHi]);
+
+  useLayoutEffect(() => {
+    if (isLoading || loadError || stage !== 'crop' || !activeItem) return;
+    drawCropCanvas();
+  }, [isLoading, loadError, stage, activeItem, workingVersion, drawCropCanvas]);
 
   useEffect(() => {
-    setRotation(0);
-    setStraightenDeg(0);
-    setFlipHorizontal(false);
-    setAspectMode('auto');
-    setPreset('auto');
-    setAdjustments(DEFAULT_ADJUSTMENTS);
-    setPassportOpts(DEFAULT_PASSPORT_OPTS);
-    setAutoCenterPortrait(false);
-    setPassportPanelOpen(false);
-    setOverlayPanelOpen(false);
-    setPlacedOverlays([]);
-    setSelectedOverlayId(null);
-  }, [activeItem?.id]);
+    if (isLoading || loadError || stage !== 'crop' || !activeItem) return;
+    const el = cropCanvasRef.current;
+    if (!el) return;
 
-  useEffect(() => {
-    const updateSize = () => {
-      const el = cropCanvasRef.current;
-      if (el) {
-        setDisplaySize({ width: el.clientWidth, height: el.clientHeight });
-      }
+    measureCropDisplaySize();
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => measureCropDisplaySize())
+        : null;
+    ro?.observe(el);
+    window.addEventListener('resize', measureCropDisplaySize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measureCropDisplaySize);
     };
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
-  }, []);
+  }, [isLoading, loadError, stage, activeItem, workingVersion, measureCropDisplaySize]);
 
   const renderCleanPreview = useCallback(() => {
     const warped = warpedPreviewCanvasRef.current;
@@ -1131,6 +1190,10 @@ export const CropCleanWorkspace: React.FC<CropCleanWorkspaceProps> = ({
         {isLoading ? (
           <div className="text-xs font-medium text-[#64748B]">
             {isHi ? 'फ़ोटो लोड हो रही है...' : 'Loading photo...'}
+          </div>
+        ) : loadError ? (
+          <div className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs font-medium text-[#B91C1C]">
+            {loadError}
           </div>
         ) : stage === 'crop' ? (
           <div className="relative inline-block max-h-full max-w-full">
