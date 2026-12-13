@@ -1620,35 +1620,39 @@ export default function App() {
         </header>
 
         {/* Compact Mobile Navigation Strip */}
-        <div className="flex md:hidden items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-1.5 text-xs font-medium">
+        <div className="flex md:hidden items-center justify-between gap-3 overflow-x-auto border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-1.5 text-xs font-medium whitespace-nowrap">
           <button
             type="button"
             onClick={() => setViewMode('home')}
-            className={viewMode === 'home' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}
+            className={`shrink-0 ${viewMode === 'home' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}`}
           >
             {t.navHome}
           </button>
           <button
             type="button"
             onClick={() => setViewMode('workspace')}
-            className={viewMode === 'workspace' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}
+            className={`shrink-0 ${viewMode === 'workspace' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}`}
           >
             {t.navWorkspace}
           </button>
           <button
             type="button"
             onClick={() => setViewMode('sheet')}
-            className={viewMode === 'sheet' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}
+            className={`shrink-0 ${viewMode === 'sheet' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}`}
           >
             {t.navSheet}
           </button>
-          <button type="button" onClick={() => setQrOpen(true)} className="text-[#475569]">
+          <button
+            type="button"
+            onClick={() => setQrOpen(true)}
+            className={`shrink-0 ${qrOpen ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}`}
+          >
             {t.navQr}
           </button>
           <button
             type="button"
             onClick={() => setViewMode('install')}
-            className={viewMode === 'install' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}
+            className={`shrink-0 ${viewMode === 'install' ? 'text-[#1D4ED8] font-semibold' : 'text-[#475569]'}`}
           >
             {t.navInstall}
           </button>
