@@ -10,6 +10,7 @@ import {
   Printer,
   ShieldAlert,
   Upload,
+  Wifi,
   X,
 } from 'lucide-react';
 import type { AppLanguage } from '../types';
@@ -22,6 +23,7 @@ interface PrinterUtilitiesModalProps {
   language?: AppLanguage;
   onToggleMirrorOff: () => void;
   onPrintNozzleStrip: () => void;
+  onOpenWifiGuide?: () => void;
   onBackupRestored: () => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
@@ -50,6 +52,7 @@ const BACKUP_KEYS = [
   'printduniya_lang_v1',
   'printduniya_theme_v1',
   'printduniya_sound_chime_v1',
+  'printduniya_wifi_guide_checklist_v1',
 ] as const;
 
 export const PrinterUtilitiesModal: React.FC<PrinterUtilitiesModalProps> = ({
@@ -58,6 +61,7 @@ export const PrinterUtilitiesModal: React.FC<PrinterUtilitiesModalProps> = ({
   language = 'en',
   onToggleMirrorOff,
   onPrintNozzleStrip,
+  onOpenWifiGuide,
   onBackupRestored,
   onNotify,
   onClose,
@@ -350,6 +354,37 @@ export const PrinterUtilitiesModal: React.FC<PrinterUtilitiesModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {onOpenWifiGuide && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#1D4ED8]/25 bg-[#EFF6FF] p-3.5">
+                  <div className="flex items-start gap-2.5">
+                    <Wifi className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" />
+                    <div>
+                      <p className="font-bold text-[#0F172A]">
+                        {isHi
+                          ? 'नया Wi-Fi / Wi-Fi Direct कलर प्रिंटर जोड़ रहे हैं?'
+                          : 'Upgrading to a Wi-Fi / Wi-Fi Direct Color Printer?'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#475569]">
+                        {isHi
+                          ? 'राउटर, Wi-Fi Direct, Color/B&W सेटिंग्स और ब्रांड शॉर्टकट गाइड खोलें।'
+                          : 'Open step-by-step Router, Wi-Fi Direct, Color/B&W & brand PIN setup guide.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenWifiGuide();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF] whitespace-nowrap"
+                  >
+                    <Wifi className="h-3.5 w-3.5" />
+                    {isHi ? 'Wi-Fi गाइड खोलें' : 'Open Wi-Fi Guide'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

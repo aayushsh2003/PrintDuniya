@@ -51,6 +51,7 @@ export const UI_COPY: Record<
     passportSheetBtn: string;
     passbookSpreadBtn: string;
     printerToolsBtn: string;
+    wifiPrinterBtn: string;
     rateCardBtn: string;
     themeDark: string;
     themeLight: string;
@@ -105,6 +106,7 @@ export const UI_COPY: Record<
     passportSheetBtn: 'Passport Sheet',
     passbookSpreadBtn: 'Passbook Spread',
     printerToolsBtn: 'Printer & File Tools',
+    wifiPrinterBtn: 'Wi-Fi Printer',
     rateCardBtn: 'Rate Card',
     themeDark: 'Night',
     themeLight: 'Day',
@@ -158,6 +160,7 @@ export const UI_COPY: Record<
     passportSheetBtn: 'पासपोर्ट शीट',
     passbookSpreadBtn: 'पासबुक स्प्रेड',
     printerToolsBtn: 'प्रिंटर व फ़ाइल टूल्स',
+    wifiPrinterBtn: 'Wi-Fi प्रिंटर',
     rateCardBtn: 'रेट कार्ड',
     themeDark: 'डार्क',
     themeLight: 'लाइट',

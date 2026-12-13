@@ -11,6 +11,7 @@ import {
   Sun,
   Volume2,
   VolumeX,
+  Wifi,
   Wrench,
 } from 'lucide-react';
 import { CameraIdCaptureModal } from './components/CameraIdCaptureModal';
@@ -24,6 +25,7 @@ import { PassbookSpreadModal } from './components/PassbookSpreadModal';
 import { PrinterUtilitiesModal } from './components/PrinterUtilitiesModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { QRBridgeModal } from './components/QRBridgeModal';
+import { WifiPrinterGuideModal } from './components/WifiPrinterGuideModal';
 import type {
   AppLanguage,
   AppTheme,
@@ -277,6 +279,7 @@ export default function App() {
   const [counterOpen, setCounterOpen] = useState(false);
   const [spreadModalOpen, setSpreadModalOpen] = useState(false);
   const [printerToolsOpen, setPrinterToolsOpen] = useState(false);
+  const [wifiGuideOpen, setWifiGuideOpen] = useState(false);
   const [activePrintReceipt, setActivePrintReceipt] = useState<CounterReceiptData | null>(null);
   const [activePrintRateCard, setActivePrintRateCard] = useState<CounterRateCardData | null>(null);
   const [isCalibrationPrint, setIsCalibrationPrint] = useState(false);
@@ -1750,6 +1753,20 @@ export default function App() {
                   <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
                 )}
               </button>
+
+              <button
+                type="button"
+                onClick={() => setWifiGuideOpen(true)}
+                title={
+                  language === 'hi'
+                    ? 'Wi-Fi और Wi-Fi Direct कलर/B&W प्रिंटर सेटअप गाइड'
+                    : 'Wi-Fi & Wi-Fi Direct wireless Color/B&W printer setup guide'
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:border-[#1D4ED8]/40 hover:bg-[#EFF6FF] hover:text-[#1D4ED8] whitespace-nowrap"
+              >
+                <Wifi className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                {t.wifiPrinterBtn}
+              </button>
             </div>
           </div>
         )}
@@ -2115,9 +2132,20 @@ export default function App() {
             );
           }}
           onPrintNozzleStrip={handlePrintNozzleStrip}
+          onOpenWifiGuide={() => setWifiGuideOpen(true)}
           onBackupRestored={handleBackupRestored}
           onNotify={showToast}
           onClose={() => setPrinterToolsOpen(false)}
+        />
+
+        <WifiPrinterGuideModal
+          isOpen={wifiGuideOpen}
+          language={language}
+          onOpenNozzleCheck={() => setPrinterToolsOpen(true)}
+          onPrintCalibration={handlePrintCalibration}
+          onOpenCounter={() => setCounterOpen(true)}
+          onNotify={showToast}
+          onClose={() => setWifiGuideOpen(false)}
         />
       </div>
 
